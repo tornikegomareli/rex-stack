@@ -1,0 +1,83 @@
+# rex-stack
+
+Review Claude Code's edits, save a checkpoint after every agent turn, and save panes as pictures. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+
+<p align="center">
+  <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
+</p>
+
+## Install
+
+```sh
+rexd install tornikegomareli/rex-stack
+```
+
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go.
+
+## Review Claude Code's edits
+
+`ctrl+alt+shift+i` starts Claude Code in a new pane, with Rex as its IDE. Each edit that Claude Code wants to make opens as a diff in a floating pane.
+
+| | Vim | Emacs |
+| --- | --- | --- |
+| Accept | `y` `:w` | `C-c C-c` |
+| Reject | `n` `:q` | `C-c C-k` |
+| Edit the change, then accept | `e` | |
+| Next and previous change | `]c` `[c` | `M-n` `M-p` |
+| Open and close a fold | `za` `zo` `zc` | `TAB` |
+
+`?` shows every key. Closing the pane rejects the edit.
+
+In this pane, Claude Code asks before every edit, even if your settings allow edits, so that every edit reaches the review. To keep your settings, run `rexd set tornikegomareli.rex-stack review_all=false`.
+
+To review edits from any terminal in Rex, start Claude Code through the helper:
+
+```sh
+alias claude="$HOME/.local/share/rexd/plugins/tornikegomareli.rex-stack/bin/rexstack claude --review-all"
+```
+
+## Checkpoints
+
+When an agent ends a turn, rex-stack saves the files of its repository as a git commit on a ref of its own. Your index, HEAD and branches stay as they are. It works with agents that report their status to Rex, such as Claude Code.
+
+`ctrl+alt+shift+z` lists the checkpoints of the focused pane's repository. Pick one to review its turn, to compare it with your files now, or to restore it. A restore saves your current files as a checkpoint first, so you can undo it.
+
+<p align="center">
+  <img src=".github/assets/checkpoint.png" width="100%" alt="A checkpoint in the diff view: an agent's turn added an extension to Greeter.swift and a new main.swift" />
+</p>
+
+## Snapshots
+
+`ctrl+alt+shift+s` saves the focused pane as a PNG, in your Rex theme and font, and copies it to the clipboard. Emails and API tokens are masked. Both pictures in this README are snapshots.
+
+## Options
+
+```sh
+rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `ide`, `checkpoints`, `snapshot` | `true` | Set one to `false` to turn that part off |
+| `review_all` | `true` | Ask before every edit in the review pane |
+| `snapshot_dir` | where macOS saves screenshots | Where snapshots go |
+| `snapshot_mask` | | More regular expressions to mask, separated by spaces |
+| `snapshot_copy` | `true` | Copy each snapshot to the clipboard |
+
+## How it works
+
+The review uses the protocol of Claude Code's VS Code and JetBrains plugins: MCP over a WebSocket on localhost, found through a lock file in `~/.claude/ide`. [claudecode.nvim](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) documents it.
+
+Checkpoints live on `refs/rexstack/checkpoints/*`. To remove them from a repository:
+
+```sh
+git for-each-ref --format='%(refname)' refs/rexstack | xargs -n1 git update-ref -d
+```
+
+## More Rex tools
+
+- [rexd](https://github.com/tornikegomareli/rexd): installs Rex plugins and keeps them running.
+- [rexlauncher](https://github.com/tornikegomareli/rexlauncher): finds any pane by what was said in it, and runs any Rex action.
+- [rex-claude-accounts](https://github.com/tornikegomareli/rex-claude-accounts): starts Claude Code logged in to the account you pick.
+- [herdr2rex](https://github.com/tornikegomareli/herdr2rex): moves herdr workspaces into Rex.
+- [duorex](https://github.com/InsaneArts/duorex): a 3D iPhone Duo in a Rex pane.
