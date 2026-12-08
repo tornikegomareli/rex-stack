@@ -10,6 +10,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/checkpoint"
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
+	"github.com/tornikegomareli/rex-stack/internal/snapshot"
 )
 
 const usage = `usage:
@@ -18,7 +19,8 @@ const usage = `usage:
   rexstack checkpoint save --dir D [--agent A] [--pane P] [--note N]
   rexstack checkpoint list --dir D
   rexstack checkpoint show --dir D [--now] COMMIT
-  rexstack checkpoint restore --dir D COMMIT`
+  rexstack checkpoint restore --dir D COMMIT
+  rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -38,9 +40,33 @@ func main() {
 		if err := checkpointCmd(os.Args[2:]); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
+	case "snapshot":
+		if err := snapshotCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
 	default:
 		exit(2, usage)
 	}
+}
+
+type list []string
+
+func (l *list) String() string     { return fmt.Sprint(*l) }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func snapshotCmd(args []string) error {
+	fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
+	block := fs.String("block", "", "the pane to draw")
+	title := fs.String("title", "", "the window title in the picture")
+	out := fs.String("out", "", "the folder to save in")
+	noCopy := fs.Bool("no-copy", false, "do not put the picture on the clipboard")
+	var masks list
+	fs.Var(&masks, "mask", "a regular expression to mask, besides emails and tokens")
+	fs.Parse(args)
+	if *block == "" {
+		exit(2, usage)
+	}
+	return snapshot.Run(snapshot.Options{Block: *block, Title: *title, Masks: masks, Dir: *out, NoCopy: *noCopy})
 }
 
 func exit(code int, msg string) {
