@@ -2,16 +2,23 @@
 package main
 
 import (
+	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 
+	"github.com/tornikegomareli/rex-stack/internal/checkpoint"
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
 )
 
 const usage = `usage:
   rexstack claude [--review-all] [args...]   start Claude Code with Rex as its IDE
-  rexstack diff DIR                          show the diff that DIR/manifest.json describes`
+  rexstack diff DIR                          show the diff that DIR/manifest.json describes
+  rexstack checkpoint save --dir D [--agent A] [--pane P] [--note N]
+  rexstack checkpoint list --dir D
+  rexstack checkpoint show --dir D [--now] COMMIT
+  rexstack checkpoint restore --dir D COMMIT`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -27,6 +34,10 @@ func main() {
 		if _, err := diffview.Run(os.Args[2]); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
+	case "checkpoint":
+		if err := checkpointCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
 	default:
 		exit(2, usage)
 	}
@@ -35,4 +46,49 @@ func main() {
 func exit(code int, msg string) {
 	fmt.Fprintln(os.Stderr, msg)
 	os.Exit(code)
+}
+
+func checkpointCmd(args []string) error {
+	if len(args) == 0 {
+		exit(2, usage)
+	}
+	fs := flag.NewFlagSet("checkpoint", flag.ExitOnError)
+	dir := fs.String("dir", ".", "a folder in the repository")
+	agent := fs.String("agent", "", "the agent that made the changes")
+	pane := fs.String("pane", "", "the Rex pane the agent runs in")
+	note := fs.String("note", "", "what the agent was doing")
+	now := fs.Bool("now", false, "compare the checkpoint with the files now")
+	fs.Parse(args[1:])
+
+	repo, err := checkpoint.Open(*dir)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "save":
+		commit, err := repo.Save(*agent, *pane, *note)
+		if err == nil && commit != "" {
+			fmt.Println(commit)
+		}
+		return err
+	case "list":
+		list, err := repo.List(100)
+		if err != nil {
+			return err
+		}
+		if list == nil {
+			list = []checkpoint.Entry{}
+		}
+		return json.NewEncoder(os.Stdout).Encode(list)
+	case "show", "restore":
+		if fs.NArg() != 1 {
+			exit(2, usage)
+		}
+		if args[0] == "show" {
+			return repo.Show(fs.Arg(0), *now)
+		}
+		return repo.Restore(fs.Arg(0))
+	}
+	exit(2, usage)
+	return nil
 }

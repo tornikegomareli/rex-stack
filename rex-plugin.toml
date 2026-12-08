@@ -8,5 +8,9 @@ rex_api = 24
 
 config = "rex/config.lua"
 
+[[scripts]]
+name = "checkpoints"
+path = "rex/checkpoints.lua"
+
 [[build]]
 run = ["go", "build", "-o", "bin/rexstack", "./cmd/rexstack"]
