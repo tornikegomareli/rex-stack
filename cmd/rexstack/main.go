@@ -11,6 +11,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
+	"github.com/tornikegomareli/rex-stack/internal/tree"
 )
 
 const usage = `usage:
@@ -20,7 +21,8 @@ const usage = `usage:
   rexstack checkpoint list --dir D
   rexstack checkpoint show --dir D [--now] COMMIT
   rexstack checkpoint restore --dir D COMMIT
-  rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]`
+  rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
+  rexstack tree [--dir DIR]                  show a file tree that opens files in nvim`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -42,6 +44,13 @@ func main() {
 		}
 	case "snapshot":
 		if err := snapshotCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "tree":
+		fs := flag.NewFlagSet("tree", flag.ExitOnError)
+		dir := fs.String("dir", ".", "the folder to show")
+		fs.Parse(os.Args[2:])
+		if err := tree.Run(tree.Options{Dir: *dir, Self: os.Getenv("REX_BLOCK")}); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	default:

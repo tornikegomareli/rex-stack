@@ -1,4 +1,4 @@
--- rex-stack: a Claude Code IDE bridge, agent checkpoints and pane snapshots.
+-- rex-stack: a Claude Code IDE bridge, agent checkpoints, pane snapshots and a file tree.
 -- Each part can be turned off, as in `rexd set tornikegomareli.rex-stack snapshot=false`.
 
 local plugin = rexd.plugin
@@ -123,6 +123,59 @@ if opts.checkpoints ~= false then
     end,
   }
   rex.bind("ctrl+alt+shift+z", "rexstack_checkpoints")
+end
+
+-- Files: the project's files in a pane on the left, like neo-tree. Files open in
+-- an nvim beside the tree.
+if opts.files ~= false then
+  rex.action{
+    name = "rexstack_files",
+    title = "Files: Toggle Tree",
+    description = "Show the project's files on the left, like neo-tree. Files open in nvim beside the tree.",
+    category = "rex-stack",
+    keywords = "files tree explorer neo-tree sidebar project folder open browse",
+    run = function(ctx)
+      local view = rex.session.view{ session_id = ctx.session_id }
+      for _, w in ipairs(view and view.windows or {}) do
+        local tiled, here, tree
+        for _, layer in ipairs(w.layers) do
+          if layer.kind == "tiled" then
+            tiled = layer
+          end
+          for _, b in ipairs(layer.blocks) do
+            if b.block_id == ctx.block_id then
+              here = true
+            end
+            if b.label == "files" and layer.kind == "tiled" then
+              tree = b.block_id
+            end
+          end
+        end
+        if here and tiled then
+          -- The key closes the tree when it has the focus, and focuses it when not.
+          if tree == ctx.block_id then
+            return rex.call("block.close", { session_id = ctx.session_id, block_id = tree })
+          elseif tree then
+            return rex.session.focus_block{ session_id = ctx.session_id, block_id = tree }
+          end
+          -- Across the whole height of the window. The tree sets its own width.
+          local root = tiled.layout
+          return rex.session.new_split{
+            anchor_id = root.block_id or root.split.split_id,
+            direction = "horizontal",
+            side = "before",
+            focus = true,
+            layout = rex.layout.block{
+              flavor = SHELL,
+              label = "files",
+              options = { command = { BIN, "tree", "--dir", cwd_of(ctx.block_id) or os.getenv("HOME") }, shell = "none" },
+            },
+          }
+        end
+      end
+    end,
+  }
+  rex.bind("ctrl+alt+shift+e", "rexstack_files")
 end
 
 -- Snapshots: the focused pane as a PNG, with emails and tokens masked.

@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, and save panes as pictures. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, and browse files in a tree. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -14,7 +14,7 @@ rexd install tornikegomareli/rex-stack
 
 [rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go.
 
-Each part has a key. Each is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo" or "screenshot".
+Each part has a key. Each is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot" or "files".
 
 ## Review Claude Code's edits
 
@@ -52,6 +52,25 @@ When an agent ends a turn, rex-stack saves the files of its repository as a git 
 
 `ctrl+alt+shift+s` saves the focused pane as a PNG, in your Rex theme and font, and copies it to the clipboard. Emails and API tokens are masked. Both pictures in this README are snapshots.
 
+## Browse files
+
+`ctrl+alt+shift+e` shows the files of the focused pane's folder in a pane on the left, like neo-tree. Enter opens a file in nvim beside the tree. The first file starts nvim, and later files open in the same nvim. If nvim already runs in the window, the tree uses it.
+
+The tree shows git status. It follows the file that nvim shows, and it updates when files change, for example when an agent writes them.
+
+| | Keys |
+| --- | --- |
+| Open a file, or open and close a folder | `l` `enter`, or a click |
+| Close the folder | `h` |
+| Open in a vertical split, a split, a tab | `s` `S` `t` |
+| Add a file, a folder | `a` `A` |
+| Rename, move, copy | `r` `m` `c` |
+| Move to the Trash | `d` |
+| Filter by name | `/` |
+| Show dotfiles and ignored files | `H` |
+
+`?` shows every key. A rename or a move also moves the file's buffer in nvim. The same key focuses the tree, and closes it when it has the focus.
+
 ## Options
 
 ```sh
@@ -60,7 +79,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ide`, `checkpoints`, `snapshot` | `true` | Set one to `false` to turn that part off |
+| `ide`, `checkpoints`, `snapshot`, `files` | `true` | Set one to `false` to turn that part off |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |
 | `snapshot_mask` | | More regular expressions to mask, separated by spaces |
