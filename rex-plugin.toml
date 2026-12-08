@@ -1,0 +1,12 @@
+id = "tornikegomareli.rex-stack"
+name = "rex-stack"
+version = "0.1.0"
+description = "Claude Code IDE bridge, agent checkpoints and pane snapshots for Rex."
+homepage = "https://github.com/tornikegomareli/rex-stack"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+[[build]]
+run = ["go", "build", "-o", "bin/rexstack", "./cmd/rexstack"]
