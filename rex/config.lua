@@ -37,6 +37,9 @@ if opts.ide ~= false then
   rex.action{
     name = "rexstack_claude",
     title = "Claude Code: Start With Rex Review",
+    description = "Start Claude Code in a split. Each edit opens as a diff to accept or reject.",
+    category = "rex-stack",
+    keywords = "claude agent ide diff review edit accept reject",
     run = function(ctx)
       local command = { BIN, "claude" }
       -- Ask before every edit, even where Claude Code's settings allow edits.
@@ -84,6 +87,9 @@ if opts.checkpoints ~= false then
   rex.action{
     name = "rexstack_checkpoints",
     title = "Checkpoints: Browse…",
+    description = "Review an agent's turn, compare it with now, or restore its files.",
+    category = "rex-stack",
+    keywords = "checkpoint undo rewind restore history diff agent turn",
     -- A script can pass both and skip the questions.
     args = { commit = "string?", action = "string?" },
     run = function(ctx, args)
@@ -124,6 +130,9 @@ if opts.snapshot ~= false then
   rex.action{
     name = "rexstack_snapshot",
     title = "Snapshot: Save Pane as Picture",
+    description = "Save the focused pane as a PNG, with emails and tokens masked, and copy it.",
+    category = "rex-stack",
+    keywords = "snapshot screenshot picture image png capture copy share",
     run = function(ctx)
       local block = ctx.block_id
       local name

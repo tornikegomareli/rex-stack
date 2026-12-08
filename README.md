@@ -14,6 +14,8 @@ rexd install tornikegomareli/rex-stack
 
 [rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go.
 
+Each part has a key. Each is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo" or "screenshot".
+
 ## Review Claude Code's edits
 
 `ctrl+alt+shift+i` starts Claude Code in a new pane, with Rex as its IDE. Each edit that Claude Code wants to make opens as a diff in a floating pane.
