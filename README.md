@@ -91,7 +91,15 @@ The tree shows git status. It follows the file that nvim shows, and it updates w
 
 `ctrl+alt+shift+m` opens a live dashboard of every agent in Rex, from every session, in a pane on the right. For each agent, it adds up the CPU, memory, power, network and disk of every process the agent started, such as its MCP servers, builds and dev servers, and shows the ports they listen on. Power is in watts, from the energy macOS counts for each process.
 
-The top panel shows the whole machine: CPU over the last minute, each core, and memory split as Activity Monitor splits it, with memory pressure and swap.
+From the top:
+
+- **Totals.** The agents' CPU, memory, power, network and disk added up, each with a dotted line of the last seconds.
+- **CPU and memory bars.** The whole machine as one bar each: every agent's share in its own color, the rest of the machine in gray, and the free part as a dotted track that is hatched where use is high.
+- **The list.** Agents or processes, ranked by one metric. Each row has a bar of its share, the number, a dotted line of the last seconds, and the change over the last ten seconds.
+- **The selected row.** All its numbers, and a chart of the last minute with a dashed line where the metric is high.
+- **Events.** Agents that start, end, finish a turn or wait for you, ports that open or close, CPU and memory spikes, and the processes you end.
+
+The title shows the most urgent state at the right: memory pressure, agents that wait for you, high CPU, or how many agents work.
 
 | | Keys |
 | --- | --- |
@@ -101,11 +109,11 @@ The top panel shows the whole machine: CPU over the last minute, each core, and 
 | On an agent: stop everything it started, and keep the agent | `x` |
 | Force: SIGKILL at once | `X` |
 | Filter by name, folder or pid | `/` |
-| Sort by CPU, memory, power, network or disk | `s` |
+| Sort by CPU, memory, power, network or disk | `s`, or click a total |
 
 `x` asks first and sends SIGTERM, so the process can clean up. If it still runs after 3 seconds, the monitor says so, and `X` forces it. Before each signal, the monitor checks that the pid still names the same process, so a pid that a new process took is never ended.
 
-The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It draws in your Rex theme's colors.
+The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It draws in your Rex theme's colors, and writes only the cells that change, in one synchronized update a frame.
 
 ## Options
 

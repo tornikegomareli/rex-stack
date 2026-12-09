@@ -11,55 +11,77 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-const (
-	robot    = "\U000F06A9"
-	chevronR = ""
-	chevronD = ""
+var (
+	bars    = []rune(" ▁▂▃▄▅▆▇█") // eighths of a cell, from the bottom
+	eighths = []rune(" ▏▎▍▌▋▊▉█") // eighths of a cell, from the left
+	dotBits = [2][4]int{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
 )
 
-var bars = []rune(" ▁▂▃▄▅▆▇█")
+// rect is a part of the screen.
+type rect struct{ x, y, w, h int }
 
-// Layout, from the top: the header, the machine panel, the column names, the
-// list, the detail panel and the key line. Short panes drop the machine panel
-// and the detail panel.
-func (m *model) machineHeight() int {
-	if m.h >= 26 {
-		return 7
-	}
-	return 0
+func (r rect) inset() rect { return rect{r.x + 1, r.y + 1, r.w - 2, r.h - 2} }
+
+// layout is where each part goes. A part with no height is not shown.
+type layout struct {
+	header, kpi, cpu, mem, list, detail, events rect
+	bar                                         int // the height of the two bars
 }
 
-func (m *model) detailHeight() int {
-	if m.h >= 36 {
-		return 9
+// plan lays the parts out from the top: the title, the totals, the CPU and
+// memory bars, the list, the selected row, the events and the keys. A short
+// pane drops the parts that matter least, and the list takes the rest.
+func plan(w, h int) layout {
+	l := layout{bar: 1}
+	if h >= 46 {
+		l.bar = 2
 	}
-	return 0
+	left := h - 2 - 1 - 1 - 7 // the title and its rule, the keys, a blank line, a list of five rows
+	take := func(n int) int {
+		if left >= n {
+			left -= n
+			return n
+		}
+		return 0
+	}
+	kpi := take(4)
+	detail := take(10)
+	cpu := take(3 + l.bar)
+	mem := 0
+	if cpu > 0 {
+		mem = take(3 + l.bar)
+	}
+	events := take(7)
+
+	l.header = rect{0, 0, w, 2}
+	y := 2
+	if kpi > 0 {
+		l.kpi = rect{0, y + 1, w, 3}
+		y += kpi
+	}
+	if cpu > 0 {
+		l.cpu = rect{0, y + 1, w, 2 + l.bar}
+		y += cpu
+	}
+	if mem > 0 {
+		l.mem = rect{0, y + 1, w, 2 + l.bar}
+		y += mem
+	}
+	list := h - 1 - detail - events - y - 1
+	l.list = rect{0, y + 1, w, list}
+	y += 1 + list
+	if detail > 0 {
+		l.detail = rect{0, y, w, detail}
+		y += detail
+	}
+	if events > 0 {
+		l.events = rect{0, y, w, events}
+	}
+	return l
 }
 
-func (m *model) listTop() int    { return 1 + m.machineHeight() + 1 }
-func (m *model) listHeight() int { return max(1, m.h-m.listTop()-m.detailHeight()-1) }
-
-// cols are the columns that fit. From the right: disk, network, power,
-// memory, cpu, and on agent rows a graph.
-type cols struct{ spark, net, disk bool }
-
-func (m *model) cols() cols {
-	return cols{spark: m.w >= 60, net: m.w >= 54, disk: m.w >= 68}
-}
-
-func (c cols) width(spark bool) int {
-	w := 7 + 7 + 7 // cpu, memory, power
-	if c.net {
-		w += 7
-	}
-	if c.disk {
-		w += 7
-	}
-	if c.spark && spark {
-		w += 9
-	}
-	return w + 1
-}
+func (m *model) listTop() int    { return m.lay.list.y + 1 }
+func (m *model) listHeight() int { return max(1, m.lay.list.h-2) }
 
 // pulse runs from 0 to 1 and back, once a period.
 func (m *model) pulse(period time.Duration) float64 {
@@ -67,30 +89,51 @@ func (m *model) pulse(period time.Duration) float64 {
 	return 0.5 + 0.5*math.Sin(2*math.Pi*t)
 }
 
-func (m *model) View() string {
-	if m.w < 30 || m.h < 10 {
-		return ""
-	}
-	// One canvas serves every frame.
+// appear says how far a part has faded in on launch. Parts come in one after
+// another, from the top.
+func (m *model) appear(delay time.Duration) float64 {
+	t := max(0, min(1, float64(time.Since(m.introAt)-delay)/float64(350*time.Millisecond)))
+	return 1 - (1-t)*(1-t)
+}
+
+func (m *model) draw() *canvas {
 	if m.cv == nil || m.cv.w != m.w || m.cv.h != m.h {
 		m.cv = newCanvas(m.w, m.h, m.p.bg)
 	}
 	c := m.cv
 	c.clear()
+	if m.w < 30 || m.h < 12 {
+		return c
+	}
 	if m.snap == nil {
-		c.text(2, 1, robot+"  reading processes…", fg(m.p.dim))
-		return c.render()
+		c.text(2, 1, "reading processes…", fg(m.p.dim))
+		return c
 	}
-	m.drawHeader(c)
-	if h := m.machineHeight(); h > 0 {
-		m.drawMachine(c, 1, h)
+	clear(m.rank)
+	for i, a := range m.agentsInOrder() {
+		m.rank[a.key] = i
 	}
-	m.drawColumns(c, m.listTop()-1)
-	m.drawList(c, m.listTop(), m.listHeight())
-	if h := m.detailHeight(); h > 0 {
-		m.drawDetail(c, m.h-1-h, h)
+	l := m.lay
+	parts := []struct {
+		r     rect
+		delay time.Duration
+		draw  func(*canvas, rect)
+	}{
+		{l.header, 0, m.drawHeader},
+		{l.kpi, 80, m.drawKPI},
+		{l.cpu, 160, m.drawCPU},
+		{l.mem, 220, m.drawMem},
+		{l.list, 280, m.drawList},
+		{l.detail, 360, m.drawDetail},
+		{l.events, 440, m.drawEvents},
+		{rect{0, m.h - 1, m.w, 1}, 500, m.drawKeys},
 	}
-	m.drawKeys(c, m.h-1)
+	for _, p := range parts {
+		if p.r.h > 0 {
+			p.draw(c, p.r)
+			c.fadeRect(p.r, 1-m.appear(p.delay*time.Millisecond))
+		}
+	}
 	m.drawToasts(c)
 	switch {
 	case m.ask != nil:
@@ -98,377 +141,573 @@ func (m *model) View() string {
 	case m.help:
 		m.drawHelp(c)
 	}
-	return c.render()
+	return c
 }
 
-// tabSpans are the columns each tab takes in the header.
-func (m *model) tabSpans() [][2]int {
-	x := 4
-	var spans [][2]int
-	for _, n := range viewNames {
-		w := runewidth.StringWidth(n) + 2
-		spans = append(spans, [2]int{x, x + w})
-		x += w + 1
-	}
-	return spans
-}
-
-func (m *model) drawHeader(c *canvas) {
-	p := m.p
-	c.text(1, 0, robot, fg(p.accent).strong())
-	spans := m.tabSpans()
-	// The marker behind the active tab slides between tabs.
-	i := max(0, min(len(spans)-1, int(math.Floor(m.tabX))))
-	j := min(i+1, len(spans)-1)
-	f := m.tabX - float64(i)
-	x0 := int(math.Round(float64(spans[i][0])*(1-f) + float64(spans[j][0])*f))
-	x1 := int(math.Round(float64(spans[i][1])*(1-f) + float64(spans[j][1])*f))
-	c.fill(x0, 0, x1-x0, 1, p.sel)
-	for v, n := range viewNames {
-		st := fg(p.dim)
-		if view(v) == m.view {
-			st = fg(p.accent).strong()
-		}
-		c.text(spans[v][0]+1, 0, n, st)
-	}
-	working := 0
-	for _, a := range m.snap.agents {
-		if a.state == "working" {
-			working++
-		}
-	}
-	right := fmt.Sprintf(" · %d %s ", len(m.snap.agents), plural(len(m.snap.agents), "agent", "agents"))
-	x := m.w - runewidth.StringWidth(right)
-	c.text(x, 0, right, fg(p.dim))
-	label := fmt.Sprintf("%d working", working)
-	x -= runewidth.StringWidth(label)
-	c.text(x, 0, label, fg(p.fg))
-	dot := p.green.mix(p.bg, 0.55*(1-m.pulse(1600*time.Millisecond)))
-	if working == 0 {
-		dot = p.faint
-	}
-	c.text(x-2, 0, "●", fg(dot))
-}
-
-func (m *model) drawMachine(c *canvas, y, h int) {
+// status is the state the title shows at the right, most urgent first.
+func (m *model) status() (mark, text string, col rgb, pulse bool) {
 	p, s := m.p, m.snap
-	note := fmt.Sprintf("%d cores · %s", len(s.cores), size(float64(s.mem.total)))
-	c.box(0, y, m.w, h, fg(p.line), "machine", fg(p.dim), note, fg(p.dim))
-	gx, gw := 13, m.w-15
-
-	// CPU: the share of all cores, and the agents' part of it.
-	var agentsCPU, agentsW float64
+	working, waiting := 0, 0
 	for _, a := range s.agents {
-		agentsCPU += a.cpu
-		agentsW += a.watts
-	}
-	share := agentsCPU / float64(max(1, len(s.cores))) / 100
-	c.text(2, y+1, "CPU", fg(p.dim))
-	c.text(2, y+2, fmt.Sprintf("%.0f%%", m.hostV*100), fg(p.heat(m.hostV)).strong())
-	c.text(2, y+3, fmt.Sprintf("agents %.0f%%", share*100), fg(p.accent), 10)
-	m.graph(c, gx, y+1, gw, 3, m.host, 1, func(level, v float64) rgb { return p.heat(v * (0.7 + 0.6*level)) })
-
-	// Cores, each a bar, and the agents' power.
-	c.text(2, y+4, "CORES", fg(p.dim))
-	end := m.w - 16
-	step := 3 // each core a bar two columns wide, when they fit
-	if len(m.coreV)*3 > end-gx {
-		step = 2
-	}
-	for i, v := range m.coreV {
-		x := gx + i*step
-		if x >= end {
-			break
-		}
-		n := min(8, int(math.Round(v*8)))
-		if v > 0.01 {
-			n = max(n, 1)
-		}
-		ch, col := bars[n], p.heat(v)
-		if n == 0 {
-			ch, col = '▁', p.line
-		}
-		c.set(x, y+4, ch, fg(col))
-		if step == 3 {
-			c.set(x+1, y+4, ch, fg(col))
+		switch a.state {
+		case "working":
+			working++
+		case "blocked", "waiting":
+			waiting++
 		}
 	}
-	tail := " agents"
-	c.right(m.w-2, y+4, tail, fg(p.dim))
-	c.right(m.w-2-runewidth.StringWidth(tail), y+4, watts(agentsW), fg(p.orange).strong())
-
-	// Memory, split as Activity Monitor splits it.
-	mem := s.mem
-	used := m.memV[0] + m.memV[1] + m.memV[2]
-	c.text(2, y+5, "MEM", fg(p.dim))
-	value, total := size(used), " / "+size(float64(mem.total))
-	bw := gw - runewidth.StringWidth(value+total) - 2
-	colors := []rgb{p.magenta, p.orange, p.yellow, p.faint}
-	x := gx
-	for i, part := range m.memV {
-		n := int(math.Round(part / float64(max(1, mem.total)) * float64(bw)))
-		for k := 0; k < n && x < gx+bw; k++ {
-			c.set(x, y+5, '━', fg(colors[i]))
-			x++
-		}
+	switch {
+	case s.mem.pressure == 4:
+		return "▲", "MEMORY CRITICAL", p.red, true
+	case waiting > 0:
+		return "▲", fmt.Sprintf("%d WAITING", waiting), p.yellow, true
+	case s.mem.pressure == 2:
+		return "▲", "MEMORY PRESSURE", p.yellow, false
+	case m.watch.cpuHigh:
+		return "▲", "CPU HIGH", p.yellow, false
+	case working > 0:
+		return "●", fmt.Sprintf("%d WORKING", working), p.green, true
 	}
-	for ; x < gx+bw; x++ {
-		c.set(x, y+5, '─', fg(p.line))
-	}
-	c.right(m.w-2, y+5, total, fg(p.dim))
-	c.right(m.w-2-runewidth.StringWidth(total), y+5, value, fg(p.fg).strong())
-
-	// The legend and memory pressure, in the bottom border.
-	lx := 2
-	for i, n := range []string{"app", "wired", "compressed", "cached"} {
-		c.text(lx, y+h-1, " ", fg(p.line))
-		c.set(lx+1, y+h-1, '■', fg(colors[i]))
-		lx += 2 + c.text(lx+2, y+h-1, " "+n, fg(p.dim))
-	}
-	pressure, pc := "normal", p.green
-	switch mem.pressure {
-	case 2:
-		pressure, pc = "warning", p.yellow
-	case 4:
-		pressure, pc = "critical", p.red
-	}
-	right := " swap " + size(float64(mem.swap)) + " "
-	rx := m.w - 2 - runewidth.StringWidth(right)
-	c.text(rx, y+h-1, right, fg(p.dim))
-	rx -= runewidth.StringWidth(pressure)
-	c.text(rx, y+h-1, pressure, fg(pc))
-	c.text(rx-3, y+h-1, " ● ", fg(pc))
+	return "●", "IDLE", p.dim, false
 }
 
-// graph draws values as solid bars in a box, one value a column, the newest
-// at the right. color gives a cell's color from its height, 0 at the bottom
-// and 1 at the top, and the column's value.
-func (m *model) graph(c *canvas, x, y, w, h int, vals []float64, top float64, color func(level, v float64) rgb) {
-	if len(vals) > w {
-		vals = vals[len(vals)-w:]
+func (m *model) drawHeader(c *canvas, r rect) {
+	p, s := m.p, m.snap
+	procs := 0
+	for _, a := range s.agents {
+		procs += a.procs
 	}
-	for i, v := range vals {
-		n := int(math.Round(v / top * float64(8*h)))
-		if v > 0 {
-			n = max(n, 1)
-		}
-		for r := 0; r < h; r++ {
-			k := min(8, max(0, n-r*8))
-			if k == 0 {
-				break
+	title := "AGENTS"
+	sub := fmt.Sprintf("%d %s · %d %s", len(s.agents), plural(len(s.agents), "agent", "agents"), procs, plural(procs, "process", "processes"))
+	if m.view == procsView {
+		title = "PROCESSES"
+		sub = fmt.Sprintf("%d under %d %s", procs, len(s.agents), plural(len(s.agents), "agent", "agents"))
+	}
+	mark, text, col, pulse := m.status()
+	pill := runewidth.StringWidth(text) + 5
+	px := r.w - 1 - pill
+	x := 1 + c.text(1, r.y, title, fg(p.fg).strong())
+	x += c.text(x, r.y, " / ", fg(p.faint))
+	c.text(x, r.y, sub, fg(p.dim), px-x-1)
+
+	bg := p.bg.mix(col, 0.14)
+	dot := col
+	if pulse {
+		dot = bg.mix(col, 0.35+0.65*m.pulse(1600*time.Millisecond))
+	}
+	c.fill(px, r.y, pill, 1, bg)
+	c.text(px+1, r.y, mark, style{fg: dot, bg: bg, hasBg: true})
+	c.text(px+3, r.y, text, style{fg: col, bg: bg, hasBg: true, bold: true})
+	for x := 0; x < r.w; x++ {
+		c.set(x, r.y+1, '─', fg(p.line))
+	}
+}
+
+// totals are the agents' numbers added up, as shown.
+func (m *model) totals() metrics {
+	var t metrics
+	for _, a := range m.snap.agents {
+		if v := m.agentV[a.key]; v != nil {
+			for i := range v {
+				t[i] += v[i]
 			}
-			c.set(x+w-len(vals)+i, y+h-1-r, bars[k], fg(color((float64(r)+0.5)/float64(h), v)))
 		}
 	}
+	return t
 }
 
-func (m *model) drawColumns(c *canvas, y int) {
+var kpiNames = []string{"CPU", "MEMORY", "POWER", "NETWORK", "DISK"}
+
+// kpiCount is how many totals fit across the top.
+func (m *model) kpiCount() int {
+	if m.w >= 70 {
+		return nMetrics
+	}
+	return 4
+}
+
+// drawKPI writes the agents' totals in columns: a name, the number, and a
+// dotted line of the last seconds. The column the list sorts by is lit.
+func (m *model) drawKPI(c *canvas, r rect) {
 	p := m.p
-	cl := m.cols()
-	names := []string{"CPU", "MEM", "POWER", "NET/s", "DISK/s"}
-	shown := []bool{true, true, true, cl.net, cl.disk}
-	x := m.w - 1
-	for i := len(names) - 1; i >= 0; i-- {
-		if !shown[i] {
-			continue
+	t := m.totals()
+	n := m.kpiCount()
+	hist := m.hist["t"]
+	for i := 0; i < n; i++ {
+		x0, x1 := r.x+i*r.w/n, r.x+(i+1)*r.w/n
+		if i > 0 {
+			for y := r.y; y < r.y+r.h; y++ {
+				c.set(x0, y, '│', fg(p.line))
+			}
 		}
-		st, n := fg(p.faint), names[i]
+		label := fg(p.faint)
 		if i == m.sortBy[m.view] {
-			st, n = fg(p.accent).strong(), "▾"+n
+			label = fg(p.accent)
 		}
-		c.right(x, y, n, st)
-		x -= 7
-	}
-	if m.view == agentsView {
-		c.text(3, y, "AGENT", fg(p.faint))
-	} else {
-		c.right(7, y, "PID", fg(p.faint))
-		c.text(9, y, "PROCESS", fg(p.faint))
+		c.text(x0+2, r.y, kpiNames[i], label)
+		num, unit := figure(i, t[i])
+		col := p.fg
+		switch {
+		case i == mCPU && m.watch.cpuHigh, i == mMem && m.snap.mem.pressure == 2:
+			col = p.yellow
+		case i == mMem && m.snap.mem.pressure == 4:
+			col = p.red
+		}
+		x := x0 + 2 + c.text(x0+2, r.y+1, num, fg(col).strong())
+		c.text(x, r.y+1, unit, fg(p.dim), x1-x-1)
+		if hist != nil {
+			m.trend(c, x0+2, r.y+2, x1-x0-4, hist[i], i, p.ramp[1].mix(p.bg, 0.35))
+		}
 	}
 }
 
-func (m *model) drawList(c *canvas, y, h int) {
+// part is one piece of a stacked bar.
+type part struct {
+	v   float64
+	col rgb
+}
+
+// agentsInOrder lists the agents in the list's order, so the bars and the
+// list agree.
+func (m *model) agentsInOrder() []*agent {
+	byKey := map[string]*agent{}
+	for _, a := range m.snap.agents {
+		byKey[a.key] = a
+	}
+	var list []*agent
+	done := map[string]bool{}
+	for _, k := range m.orders[agentsView] {
+		if a := byKey[k]; a != nil && !done[k] {
+			list = append(list, a)
+			done[k] = true
+		}
+	}
+	for _, a := range m.snap.agents {
+		if !done[a.key] {
+			list = append(list, a)
+		}
+	}
+	return list
+}
+
+// drawCPU shows the machine's CPU as one bar: each agent's share in its color,
+// the rest of the machine in gray, and the free part as a track.
+func (m *model) drawCPU(c *canvas, r rect) {
+	p, s := m.p, m.snap
+	cores := float64(max(1, len(s.cores)))
+	var parts []part
+	agents := 0.0
+	for _, a := range m.agentsInOrder() {
+		if v := m.agentV[a.key]; v != nil {
+			share := v[mCPU] / (100 * cores)
+			agents += share
+			parts = append(parts, part{share, m.colorOf(a)})
+		}
+	}
+	rest := max(0, m.hostV-agents)
+	parts = append(parts, part{rest, p.other})
+	legend := []part{{agents, p.ramp[0]}, {rest, p.other}}
+	names := []string{fmt.Sprintf("agents %.0f%%", agents*100), fmt.Sprintf("rest %.0f%%", rest*100)}
+	m.hero(c, r, "CPU · BY AGENT", fmt.Sprintf("%.0f%%", m.hostV*100), fmt.Sprintf(" of %d cores", len(s.cores)),
+		parts, legend, names, 0.85, m.hostV)
+}
+
+// drawMem shows memory the same way. Cached memory macOS can take back, so it
+// is a lighter gray.
+func (m *model) drawMem(c *canvas, r rect) {
+	p, mem := m.p, m.snap.mem
+	total := float64(max(1, mem.total))
+	var parts []part
+	agents := 0.0
+	for _, a := range m.agentsInOrder() {
+		if v := m.agentV[a.key]; v != nil {
+			agents += v[mMem]
+			parts = append(parts, part{v[mMem] / total, m.colorOf(a)})
+		}
+	}
+	used := m.memV[0] + m.memV[1] + m.memV[2]
+	rest := max(0, used-agents)
+	cached := p.other.mix(p.bg, 0.55)
+	parts = append(parts, part{rest / total, p.other}, part{m.memV[3] / total, cached})
+	legend := []part{{agents, p.ramp[0]}, {rest, p.other}, {m.memV[3], cached}}
+	names := []string{"agents " + size(agents), "rest " + size(rest), "cached " + size(m.memV[3])}
+	unit := " of " + size(total)
+	if mem.swap > 0 {
+		unit += " · swap " + size(float64(mem.swap))
+	}
+	m.hero(c, r, "MEMORY · BY AGENT", size(used), unit, parts, legend, names, 0.9, used/total)
+}
+
+// hero draws a titled bar with its total at the right, a legend below it, and
+// a mark at the level where use is high.
+func (m *model) hero(c *canvas, r rect, title, value, unit string, parts, legend []part, names []string, high, used float64) {
 	p := m.p
+	c.text(1, r.y, title, fg(p.faint))
+	ux := r.w - 1 - runewidth.StringWidth(unit)
+	c.text(ux, r.y, unit, fg(p.dim))
+	c.right(ux, r.y, value, fg(p.fg).strong())
+	m.stack(c, 1, r.y+1, r.w-2, r.h-2, parts, high)
+
+	y := r.y + r.h - 1
+	x := 1
+	for i, l := range legend {
+		x += c.text(x, y, "■ ", fg(l.col))
+		x += c.text(x, y, names[i], fg(p.faint)) + 2
+	}
+	mark := fg(p.faint)
+	if used >= high {
+		mark = fg(p.yellow)
+	}
+	hx := 1 + int(math.Round(high*float64(r.w-2)))
+	if label := fmt.Sprintf("high %.0f%% ", high*100); hx-runewidth.StringWidth(label) > x {
+		c.right(hx, y, label, mark)
+	}
+	c.set(hx, y, '▲', mark)
+}
+
+// stack draws parts of a whole as one bar, with edges to an eighth of a cell,
+// so the bar grows smoothly. The empty rest is a dotted track, hatched where
+// use is high.
+func (m *model) stack(c *canvas, x, y, w, h int, parts []part, high float64) {
+	p := m.p
+	ends := make([]int, len(parts))
+	sum := 0.0
+	for i, pt := range parts {
+		sum += max(0, pt.v)
+		ends[i] = int(math.Round(min(1, sum) * float64(w*8)))
+	}
+	at := func(e int) int { // the part that covers eighth e, or -1
+		for i, end := range ends {
+			if e < end {
+				return i
+			}
+		}
+		return -1
+	}
+	hi := int(math.Round(high * float64(w)))
+	for i := 0; i < w; i++ {
+		e := i * 8
+		ch, st := '·', fg(p.track)
+		if i >= hi {
+			ch, st = '╱', fg(p.red.mix(p.bg, 0.6))
+		}
+		if a := at(e); a >= 0 {
+			k := min(8, ends[a]-e)
+			ch, st = eighths[k], fg(parts[a].col)
+			if b := at(e + k); k < 8 && b >= 0 {
+				st = st.on(parts[b].col)
+			}
+		}
+		for j := 0; j < h; j++ {
+			c.set(x+i, y+j, ch, st)
+		}
+	}
+}
+
+// cols are the list's columns from the right: the change over ten seconds,
+// a dotted line of the last seconds, the number, and a bar of the row's share.
+type cols struct{ delta, trend, bar bool }
+
+const (
+	deltaW = 7
+	trendW = 8
+	valueW = 7
+	barW   = 12
+)
+
+func listCols(w int) cols { return cols{delta: w >= 48, trend: w >= 56, bar: w >= 40} }
+
+func (c cols) width() int {
+	w := valueW + 1
+	if c.delta {
+		w += deltaW + 1
+	}
+	if c.trend {
+		w += trendW + 1
+	}
+	if c.bar {
+		w += barW + 1
+	}
+	return w
+}
+
+func (m *model) drawList(c *canvas, r rect) {
+	p := m.p
+	k := m.sortBy[m.view]
+	title := strings.ToUpper(viewNames[m.view]) + " BY " + strings.ToUpper(metricNames[k])
+	n := len(m.snap.agents)
+	note := fmt.Sprintf("%d %s", n, plural(n, "agent", "agents"))
+	if m.view == procsView {
+		note = fmt.Sprintf("%d %s", len(m.rows), plural(len(m.rows), "process", "processes"))
+	}
+	if m.filter != "" {
+		note = "“" + m.filter + "” · " + strconv.Itoa(len(m.rows))
+	}
+	c.box(r.x, r.y, r.w, r.h, fg(p.line), title, fg(p.dim), note, fg(p.faint))
+	in := r.inset()
 	if len(m.rows) == 0 {
 		msg, sub := "No agents run in Rex.", "Start Claude Code, Codex or another agent in a pane."
 		if m.filter != "" {
 			msg, sub = "Nothing matches “"+m.filter+"”.", "Esc clears the filter."
 		}
-		c.text(3, y+1, msg, fg(p.dim))
-		c.text(3, y+2, sub, fg(p.faint))
+		c.text(in.x+2, in.y+1, msg, fg(p.dim))
+		c.text(in.x+2, in.y+2, sub, fg(p.faint))
 		return
 	}
 	// The cursor's highlight glides to its row.
-	if sy := int(math.Round(m.selY - m.topY)); sy >= 0 && sy < h {
-		c.fill(0, y+sy, m.w, 1, p.sel)
-		c.set(0, y+sy, '▌', fg(p.accent))
+	if sy := int(math.Round(m.selY - m.topY)); sy >= 0 && sy < in.h {
+		c.fill(in.x, in.y+sy, in.w, 1, p.sel)
+		c.set(in.x, in.y+sy, '▌', fg(p.accent))
 	}
-	for _, r := range m.rows {
-		if ly, ok := m.line(r); ok && ly >= 0 && ly < h {
-			m.drawRow(c, y+ly, r)
+	total := m.totals()[k]
+	for i, row := range m.rows {
+		if ly, ok := m.line(row); ok && ly >= 0 && ly < in.h {
+			m.drawRow(c, rect{in.x, in.y + ly, in.w, 1}, row, i == m.cursor, total)
 		}
 	}
 }
 
-// drawRow draws one agent or process on line y.
-func (m *model) drawRow(c *canvas, y int, r row) {
+// drawRow draws one agent or process. total is what all agents use of the
+// metric the list sorts by; the bar is the row's share of it.
+func (m *model) drawRow(c *canvas, r rect, row row, selected bool, total float64) {
 	p := m.p
-	s := m.shown[m.rowKey(r)]
-	v := r.target()
+	k := m.sortBy[m.view]
+	s := m.shown[m.rowKey(row)]
+	v := row.target()
 	alpha := 1.0
 	if s != nil {
 		v = s.v
-		alpha = min(1, float64(time.Since(s.born))/float64(300*time.Millisecond))
+		alpha = max(0, min(1, float64(time.Since(s.born))/float64(300*time.Millisecond)))
 	}
-	in := func(col rgb) style { return fg(p.bg.mix(col, alpha)) }
-	cl := m.cols()
-	agentRow := r.p == nil
-	rightW := cl.width(agentRow)
-	room := m.w - rightW
-
+	cl := listCols(r.w)
+	room := r.x + r.w - cl.width() - 1
+	col := m.colorOf(row.a)
+	if row.p != nil {
+		col = col.mix(p.bg, 0.3)
+	}
+	if selected {
+		col = col.mix(p.fg, 0.3)
+	}
 	var dying *dying
-	nameCol := p.fg
-	if r.p != nil {
-		if dying = m.dying[r.p.id()]; dying != nil {
-			nameCol = p.red
+	name := p.fg
+	if row.p != nil {
+		if dying = m.dying[row.p.id()]; dying != nil {
+			name = p.red
 		}
 	}
+	y := r.y
 	switch {
 	case m.view == procsView:
-		c.right(7, y, strconv.Itoa(r.p.pid), in(p.faint))
-		x := 9
-		x += c.text(x, y, r.p.name, in(nameCol), room-x)
-		if len(r.p.ports) > 0 && x < room-2 {
-			x += 1 + c.text(x+1, y, ports(r.p.ports), in(p.accent), room-x-1)
+		c.set(r.x+2, y, '■', fg(col))
+		c.right(r.x+10, y, strconv.Itoa(row.p.pid), fg(p.faint))
+		x := r.x + 11
+		x += c.text(x, y, row.p.name, fg(name), room-x)
+		if len(row.p.ports) > 0 && x < room-2 {
+			x += 1 + c.text(x+1, y, ports(row.p.ports), fg(p.cyan), room-x-1)
 		}
 		if x < room-2 {
-			c.text(x+1, y, r.a.folder, in(p.faint), room-x-1)
+			c.text(x+1, y, row.a.folder, fg(p.faint), room-x-1)
 		}
-	case agentRow:
-		a := r.a
-		chev := chevronR
+	case row.p == nil:
+		a := row.a
+		chev := '▸'
 		if m.open[a.key] {
-			chev = chevronD
+			chev = '▾'
 		}
-		c.text(1, y, chev, in(p.faint))
-		dot, col := "○", p.faint
+		c.set(r.x+1, y, chev, fg(p.faint))
+		sq := col
 		switch a.state {
 		case "working":
-			dot, col = "●", p.green.mix(p.bg, 0.55*(1-m.pulse(1600*time.Millisecond)))
-		case "blocked":
-			dot, col = "●", p.yellow.mix(p.bg, 0.6*(1-m.pulse(700*time.Millisecond)))
+			sq = p.bg.mix(col, 0.45+0.55*m.pulse(1600*time.Millisecond))
+		case "blocked", "waiting":
+			sq = p.bg.mix(p.yellow, 0.4+0.6*m.pulse(700*time.Millisecond))
 		case "error":
-			dot, col = "●", p.red
+			sq = p.red
 		}
-		c.text(3, y, dot, in(col))
-		x := 5 + c.text(5, y, a.app, in(p.fg).strong(), room-5)
-		c.text(x+1, y, a.folder, in(p.dim), room-x-1)
+		c.set(r.x+3, y, '■', fg(sq))
+		x := r.x + 5 + c.text(r.x+5, y, a.app, fg(p.fg).strong(), room-r.x-5)
+		c.text(x+1, y, a.folder, fg(p.dim), room-x-1)
 	default:
-		x := 5 + c.text(5, y, r.prefix, in(p.line))
-		x += c.text(x, y, r.p.name, in(nameCol), room-x)
-		if len(r.p.ports) > 0 && x < room-2 {
-			c.text(x+1, y, ports(r.p.ports), in(p.accent), room-x-1)
+		x := r.x + 5 + c.text(r.x+5, y, row.prefix, fg(p.line))
+		x += c.text(x, y, row.p.name, fg(name), room-x)
+		if len(row.p.ports) > 0 && x < room-2 {
+			c.text(x+1, y, ports(row.p.ports), fg(p.cyan), room-x-1)
 		}
 	}
 
-	// The numbers, right-aligned in columns seven wide. Zeros step back.
-	x := m.w - 1
-	cell := func(text string, col rgb) {
-		if text == "·" {
-			col = p.line
+	// The columns, from the right.
+	x := r.x + r.w - 1
+	series := m.hist[row.series()]
+	if cl.delta {
+		if d, ok := m.delta(series, k); ok {
+			mark, dc := "▲ +", p.yellow
+			if d < 0 {
+				mark, dc = "▼ −", p.green
+			}
+			c.right(x+1, y, mark+change(k, math.Abs(d)), fg(dc.mix(p.bg, 0.15)))
 		}
-		c.right(x, y, text, in(col))
-		x -= 7
+		x -= deltaW + 1
 	}
-	if cl.disk {
-		cell(rate(v[mDisk]), p.fg)
+	if cl.trend {
+		if series != nil {
+			m.trend(c, x-trendW+1, y, trendW, series[k], k, col.mix(p.bg, 0.25))
+		}
+		x -= trendW + 1
 	}
-	if cl.net {
-		cell(rate(v[mNet]), p.fg)
+	text, tc := amount(k, v[k]), m.hot(k, v[k])
+	if text == "·" {
+		tc = p.line
 	}
-	cell(watts(v[mWatts]), m.wattColor(v[mWatts]))
-	cell(size(v[mMem]), m.memColor(v[mMem]))
 	if dying != nil {
-		cell("ending", p.red.mix(p.bg, 0.5*m.pulse(time.Second)))
-	} else {
-		cell(percent(v[mCPU]), m.cpuColor(v[mCPU]))
+		text, tc = "ending", p.red.mix(p.bg, 0.5*m.pulse(time.Second))
 	}
-	if agentRow && cl.spark {
-		var vals []float64
-		if h := m.hist[r.series()]; h != nil {
-			vals = h.cpu
+	c.right(x+1, y, text, fg(tc))
+	x -= valueW + 1
+	if cl.bar {
+		share := 0.0
+		if total > 0 {
+			share = min(1, v[k]/total)
 		}
-		m.spark(c, x-8, y, 8, vals, alpha)
+		m.thin(c, x-barW+1, y, barW, share, col)
+	}
+	if alpha < 1 {
+		c.fadeRect(r, 1-alpha)
 	}
 }
 
-// spark draws the newest values as bars on a faint floor.
-func (m *model) spark(c *canvas, x, y, w int, vals []float64, alpha float64) {
-	p := m.p
-	if len(vals) > w {
-		vals = vals[len(vals)-w:]
-	}
-	top := 25.0
-	for _, v := range vals {
-		top = max(top, v)
-	}
+// thin draws a thin bar on a track, to half a cell.
+func (m *model) thin(c *canvas, x, y, w int, share float64, col rgb) {
+	n := int(math.Round(share * float64(w*2)))
 	for i := 0; i < w; i++ {
-		c.set(x+i, y, '▁', fg(p.bg.mix(p.line, alpha)))
-	}
-	for i, v := range vals {
-		n := min(8, int(math.Round(v/top*8)))
-		if v > 0.5 {
-			n = max(n, 1)
-		}
-		if n > 0 {
-			c.set(x+w-len(vals)+i, y, bars[n], fg(p.bg.mix(p.heat(v/100), alpha)))
+		switch {
+		case n >= (i+1)*2:
+			c.set(x+i, y, '━', fg(col))
+		case n == i*2+1:
+			c.set(x+i, y, '╸', fg(col))
+		default:
+			c.set(x+i, y, '─', fg(m.p.track))
 		}
 	}
 }
 
-func (m *model) cpuColor(v float64) rgb {
-	if v < 15 {
-		return m.p.fg
+// trend draws the newest readings as a dotted line in braille, each dot the
+// mean of two readings, two dots a cell. Memory moves little, so its line
+// spans its own range; other lines start at zero.
+func (m *model) trend(c *canvas, x, y, w int, vals []float64, k int, col rgb) {
+	var pts []float64 // newest first
+	for j := 0; j < w*2; j++ {
+		end := len(vals) - j*2
+		if end <= 0 {
+			break
+		}
+		pts = append(pts, mean(vals[max(0, end-2):end]))
 	}
-	return m.p.heat(min(1, (v-15)/150))
+	if len(pts) == 0 {
+		return
+	}
+	lo, hi := pts[0], pts[0]
+	for _, v := range pts {
+		lo, hi = min(lo, v), max(hi, v)
+	}
+	base, span := 0.0, max(hi, floors[k])
+	if k == mMem {
+		span = max(hi-lo, hi/20, 1)
+		base = hi - span
+	}
+	cells := make([]int, w)
+	for j, v := range pts {
+		dot := w*2 - 1 - j
+		level := int(math.Round(max(0, min(1, (v-base)/span)) * 3))
+		cells[dot/2] |= dotBits[dot%2][3-level]
+	}
+	for i, b := range cells {
+		if b != 0 {
+			c.set(x+i, y, rune(0x2800+b), fg(col))
+		}
+	}
 }
 
-func (m *model) memColor(v float64) rgb {
-	switch {
-	case v >= 8<<30:
+func mean(v []float64) float64 {
+	s := 0.0
+	for _, x := range v {
+		s += x
+	}
+	return s / float64(max(1, len(v)))
+}
+
+// floors are the smallest tops of a scale, so that noise stays small.
+var floors = [nMetrics]float64{10, 64 << 20, 0.5, 32 << 10, 32 << 10}
+
+// deltaMin is the smallest change worth showing.
+var deltaMin = [nMetrics]float64{3, 16 << 20, 0.2, 8 << 10, 8 << 10}
+
+// delta is how much a metric changed over the last ten seconds, comparing
+// the mean of a second now with a second then.
+func (m *model) delta(h *history, k int) (float64, bool) {
+	if h == nil || len(h[k]) < 12 {
+		return 0, false
+	}
+	v := h[k]
+	back := min(len(v)-4, 40)
+	d := mean(v[len(v)-4:]) - mean(v[len(v)-back-4:len(v)-back])
+	return d, math.Abs(d) >= deltaMin[k]
+}
+
+// change writes a change short enough for its column.
+func change(k int, d float64) string {
+	if k == mCPU && d >= 10 {
+		return fmt.Sprintf("%.0f%%", d)
+	}
+	return amount(k, d)
+}
+
+// nice rounds a scale's top up to 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times
+// a power of ten, so the labels read well.
+func nice(v float64) float64 {
+	if v <= 0 {
+		return 1
+	}
+	e := math.Pow(10, math.Floor(math.Log10(v)))
+	for _, f := range []float64{1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10} {
+		if f*e >= v {
+			return f * e
+		}
+	}
+	return 10 * e
+}
+
+// hotAt are the levels where a number turns amber, then red.
+var hotAt = [nMetrics][2]float64{{100, 300}, {2 << 30, 8 << 30}, {5, 15}}
+
+func (m *model) hot(k int, v float64) rgb {
+	switch t := hotAt[k]; {
+	case t[1] > 0 && v >= t[1]:
 		return m.p.red
-	case v >= 2<<30:
+	case t[0] > 0 && v >= t[0]:
 		return m.p.yellow
 	}
 	return m.p.fg
 }
 
-func (m *model) wattColor(v float64) rgb {
-	if v < 1 {
-		return m.p.fg
-	}
-	return m.p.yellow.mix(m.p.red, min(1, (v-1)/10))
-}
-
-func (m *model) drawDetail(c *canvas, y, h int) {
+func (m *model) drawDetail(c *canvas, r rect) {
 	p := m.p
-	r, ok := m.current()
+	row, ok := m.current()
 	if !ok {
-		c.box(0, y, m.w, h, fg(p.line), "", style{}, "", style{})
+		c.box(r.x, r.y, r.w, r.h, fg(p.line), "INSPECT", fg(p.dim), "", style{})
 		return
 	}
-	v := r.target()
-	if s := m.shown[m.rowKey(r)]; s != nil {
+	v := row.target()
+	if s := m.shown[m.rowKey(row)]; s != nil {
 		v = s.v
 	}
-	hist := m.hist[r.series()]
+	hist := m.hist[row.series()]
 	if hist == nil {
 		hist = &history{}
 	}
 	var title, note string
 	noteCol := p.dim
-	if r.p == nil {
-		a := r.a
+	if row.p == nil {
+		a := row.a
 		title = a.app + " · " + a.folder
 		if a.session != "" {
 			title += " · " + a.session
@@ -477,87 +716,148 @@ func (m *model) drawDetail(c *canvas, y, h int) {
 		switch note {
 		case "working":
 			noteCol = p.green
-		case "blocked":
+		case "blocked", "waiting":
 			noteCol = p.yellow
 		}
 	} else {
-		title = r.p.name + " · pid " + strconv.Itoa(r.p.pid)
-		note = "running " + age(r.p.start)
-		if m.dying[r.p.id()] != nil {
+		title = row.p.name + " · pid " + strconv.Itoa(row.p.pid)
+		note = "running " + age(row.p.start)
+		if m.dying[row.p.id()] != nil {
 			note, noteCol = "ending", p.red
 		}
 	}
-	c.box(0, y, m.w, h, fg(p.line), title, fg(p.fg).strong(), note, fg(noteCol))
+	c.box(r.x, r.y, r.w, r.h, fg(p.line), title, fg(p.fg).strong(), note, fg(noteCol))
+	in := r.inset()
 
-	// The numbers.
 	peak := 0.0
-	for _, x := range hist.cpu {
+	for _, x := range hist[mCPU] {
 		peak = max(peak, x)
 	}
-	threads := r.a.threads
-	if r.p != nil {
-		threads = r.p.threads
+	threads := row.a.threads
+	if row.p != nil {
+		threads = row.p.threads
 	}
-	x := 2
+	x := in.x + 1
 	put := func(label, value string, col rgb) {
-		if x+runewidth.StringWidth(label+value)+1 > m.w-2 {
+		if x+runewidth.StringWidth(label+value)+1 > in.x+in.w {
 			return
 		}
-		x += c.text(x, y+1, label+" ", fg(p.dim))
-		x += c.text(x, y+1, value, fg(col).strong()) + 3
+		x += c.text(x, in.y, label+" ", fg(p.faint))
+		x += c.text(x, in.y, value, fg(col).strong()) + 3
 	}
-	put("CPU", percent(v[mCPU]), m.cpuColor(v[mCPU]))
-	put("peak", fmt.Sprintf("%.0f%%", peak), p.fg)
-	put("MEM", size(v[mMem]), m.memColor(v[mMem]))
-	put("POWER", watts(v[mWatts]), m.wattColor(v[mWatts]))
+	put("CPU", percent(v[mCPU]), m.hot(mCPU, v[mCPU]))
+	put("PEAK", fmt.Sprintf("%.0f%%", peak), p.fg)
+	put("MEM", size(v[mMem]), m.hot(mMem, v[mMem]))
+	put("POWER", watts(v[mWatts]), m.hot(mWatts, v[mWatts]))
 	put("THREADS", strconv.Itoa(threads), p.fg)
 
-	// CPU over the last minute, and memory below it.
-	gw := m.w - 4
-	m.graph(c, 2, y+2, gw, 3, hist.cpu, max(25, peak*1.1), func(level, val float64) rgb {
-		return p.heat(min(1, val/100) * (0.35 + 0.65*level))
-	})
-	// Memory changes little, so its graph spans the minute's range, but at
-	// least a tenth of the top, so that noise stays small.
-	lo, hi := math.Inf(1), 0.0
-	for _, x := range hist.mem {
-		lo, hi = min(lo, x), max(hi, x)
-	}
-	span := max(hi-lo, hi/10, 1)
-	base := max(0, hi-span*1.1)
-	rel := make([]float64, len(hist.mem))
-	for i, x := range hist.mem {
-		rel[i] = x - base
-	}
-	m.graph(c, 2, y+5, gw, 1, rel, span*1.1, func(level, val float64) rgb { return p.magenta })
+	k := m.sortBy[m.view]
+	m.chart(c, rect{in.x, in.y + 1, in.w, in.h - 3}, hist[k], k, m.colorOf(row.a))
 
-	// Traffic, then the agent's processes and ports, or the process's chain.
-	in, out, read, write := r.traffic()
-	x = 2 + c.text(2, y+6, "NET ", fg(p.dim))
-	x += c.text(x, y+6, "↓ "+rate(in)+"  ↑ "+rate(out), fg(p.fg)) + 3
-	x += c.text(x, y+6, "DISK ", fg(p.dim))
-	c.text(x, y+6, "read "+rate(read)+"  write "+rate(write), fg(p.fg), m.w-2-x)
-	if r.p == nil {
-		a := r.a
-		x = 2 + c.text(2, y+7, fmt.Sprintf("%d %s", a.procs, plural(a.procs, "process", "processes")), fg(p.dim))
+	in2, out, read, write := row.traffic()
+	y := in.y + in.h - 2
+	x = in.x + 1 + c.text(in.x+1, y, "NET ", fg(p.faint))
+	x += c.text(x, y, "↓ "+rate(in2)+"  ↑ "+rate(out), fg(p.fg)) + 3
+	x += c.text(x, y, "DISK ", fg(p.faint))
+	c.text(x, y, "read "+rate(read)+"  write "+rate(write), fg(p.fg), in.x+in.w-x)
+	y++
+	if row.p == nil {
+		a := row.a
+		x = in.x + 1 + c.text(in.x+1, y, fmt.Sprintf("%d %s", a.procs, plural(a.procs, "process", "processes")), fg(p.dim))
 		if len(a.ports) > 0 {
-			x += c.text(x, y+7, "   ports ", fg(p.dim))
-			c.text(x, y+7, ports(a.ports), fg(p.accent), m.w-2-x)
+			x += c.text(x, y, "   ports ", fg(p.faint))
+			c.text(x, y, ports(a.ports), fg(p.cyan), in.x+in.w-x)
 		}
 	} else {
 		var chain []string
-		for q := r.p; q != nil; q = q.parent {
+		for q := row.p; q != nil; q = q.parent {
 			chain = append([]string{q.name}, chain...)
 		}
-		x = 2 + c.text(2, y+7, strings.Join(chain[:len(chain)-1], " › "), fg(p.faint), m.w-20)
+		x = in.x + 1 + c.text(in.x+1, y, strings.Join(chain[:len(chain)-1], " › "), fg(p.faint), in.w-20)
 		if len(chain) > 1 {
-			x += c.text(x, y+7, " › ", fg(p.faint))
+			x += c.text(x, y, " › ", fg(p.faint))
 		}
-		x += c.text(x, y+7, r.p.name, fg(p.fg), m.w-2-x)
-		if len(r.p.ports) > 0 {
-			c.text(x+2, y+7, ports(r.p.ports), fg(p.accent), m.w-4-x)
+		x += c.text(x, y, row.p.name, fg(p.fg), in.x+in.w-x)
+		if len(row.p.ports) > 0 {
+			c.text(x+2, y, ports(row.p.ports), fg(p.cyan), in.x+in.w-x-2)
 		}
 	}
+}
+
+// chart draws a metric over the last minute as an area, one second a column,
+// with its scale at the left. A dashed line marks the level where the metric
+// is high, and the area above it turns amber.
+func (m *model) chart(c *canvas, r rect, vals []float64, k int, col rgb) {
+	p := m.p
+	rows := r.h - 1 // the last line is the time axis
+	if rows < 1 {
+		return
+	}
+	const lw = 6 // the scale's labels
+	ax, px, pw := r.x+lw, r.x+lw+1, r.w-lw-1
+	cols := make([]float64, 0, pw) // newest first
+	for j := 0; j < pw; j++ {
+		end := len(vals) - j*4
+		if end <= 0 {
+			break
+		}
+		cols = append(cols, mean(vals[max(0, end-4):end]))
+	}
+	top := floors[k]
+	for _, v := range cols {
+		top = max(top, v*1.1)
+	}
+	if k == mMem {
+		top = nice(top/(1<<20)) * (1 << 20) // in whole megabytes
+	} else {
+		top = nice(top)
+	}
+	high := hotAt[k][0]
+	hrow := -1
+	if high > 0 && high < top {
+		hrow = rows - 1 - int(high/top*float64(rows))
+	}
+	for y := 0; y < rows; y++ {
+		ch := '│'
+		if y == 0 || y == hrow {
+			ch = '┤'
+		}
+		c.set(ax, r.y+y, ch, fg(p.line))
+		if y == hrow {
+			for x := px; x < px+pw; x++ {
+				c.set(x, r.y+y, '╌', fg(p.red.mix(p.bg, 0.45)))
+			}
+		}
+	}
+	c.right(ax, r.y, amount(k, top)+" ", fg(p.faint))
+	if hrow > 0 {
+		c.right(ax, r.y+hrow, amount(k, high)+" ", fg(p.red.mix(p.bg, 0.3)))
+	}
+	for j, v := range cols {
+		x := px + pw - 1 - j
+		n := int(math.Round(v / top * float64(rows*8)))
+		if v > 0 {
+			n = max(n, 1)
+		}
+		for y := 0; y < rows && n > y*8; y++ {
+			level := (float64(y) + 0.5) / float64(rows) * top
+			cc := col.mix(p.bg, 0.35*(1-float64(y+1)/float64(rows))) // deeper at the bottom
+			if high > 0 && v > high && level >= high {
+				cc = p.yellow // the part of a high column above the line
+			}
+			c.set(x, r.y+rows-1-y, bars[min(8, n-y*8)], fg(cc))
+		}
+	}
+	y := r.y + rows
+	c.set(ax, y, '└', fg(p.line))
+	for x := px; x < px+pw; x++ {
+		c.set(x, y, '─', fg(p.line))
+	}
+	span := min(pw, 60) // one column a second
+	c.text(px+pw-span, y, fmt.Sprintf(" -%ds ", span), fg(p.faint))
+	label := " " + strings.ToUpper(metricNames[k]) + " "
+	c.text(px+(pw-runewidth.StringWidth(label))/2, y, label, fg(p.dim))
+	c.right(px+pw-1, y, " now ", fg(p.faint))
 }
 
 func (r row) traffic() (in, out, read, write float64) {
@@ -565,6 +865,31 @@ func (r row) traffic() (in, out, read, write float64) {
 		return r.a.in, r.a.out, r.a.read, r.a.write
 	}
 	return r.p.in, r.p.out, r.p.read, r.p.write
+}
+
+// drawEvents lists what changed, newest first. A new line fades in, and its
+// row glows for a moment.
+func (m *model) drawEvents(c *canvas, r rect) {
+	p := m.p
+	c.box(r.x, r.y, r.w, r.h, fg(p.line), "EVENTS", fg(p.dim), "", style{})
+	in := r.inset()
+	for i := 0; i < in.h && i < len(m.events); i++ {
+		e := m.events[len(m.events)-1-i]
+		y := in.y + i
+		ago := time.Since(e.at)
+		if glow := 1 - float64(ago)/float64(2*time.Second); glow > 0 {
+			c.fill(in.x, y, in.w, 1, p.bg.mix(e.col, 0.12*glow))
+		}
+		x := in.x + 1 + c.text(in.x+1, y, e.at.Format("15:04:05"), fg(p.faint))
+		x += 1 + c.text(x+1, y, e.mark, fg(e.col))
+		if e.who != "" {
+			x += 1 + c.text(x+1, y, e.who, fg(p.fg), in.x+in.w-x-2)
+		}
+		c.text(x+1, y, e.text, fg(p.dim), in.x+in.w-x-2)
+		if fade := float64(ago) / float64(400*time.Millisecond); fade < 1 {
+			c.fadeRect(rect{in.x, y, in.w, 1}, 1-fade)
+		}
+	}
 }
 
 // path is the program a process runs, read once.
@@ -578,41 +903,44 @@ func (m *model) path(p *proc) string {
 	return s
 }
 
-func (m *model) drawKeys(c *canvas, y int) {
+func (m *model) drawKeys(c *canvas, r rect) {
 	p := m.p
+	y := r.y
 	if m.filtering || m.filter != "" {
 		x := 1 + c.text(1, y, "/", fg(p.accent).strong())
 		x += c.text(x, y, m.filter, fg(p.fg))
 		if m.filtering && m.pulse(time.Second) > 0.5 {
 			c.set(x, y, '▏', fg(p.accent))
 		}
-		c.right(m.w-1, y, fmt.Sprintf("%d %s", len(m.rows), plural(len(m.rows), "match", "matches")), fg(p.dim))
+		c.right(r.w-1, y, fmt.Sprintf("%d %s", len(m.rows), plural(len(m.rows), "match", "matches")), fg(p.dim))
 		return
 	}
-	keys := [][2]string{{"x", "end"}, {"X", "force"}, {"/", "filter"}, {"s", "sort"}, {"⇥", "view"}, {"?", "keys"}}
-	if r, ok := m.current(); ok && r.p == nil {
-		keys = [][2]string{{"⏎", "processes"}, {"x", "stop its processes"}, {"/", "filter"}, {"s", "sort"}, {"⇥", "view"}, {"?", "keys"}}
+	other := "processes"
+	if m.view == procsView {
+		other = "agents"
 	}
-	right := "sort " + metricNames[m.sortBy[m.view]]
-	limit := m.w - runewidth.StringWidth(right) - 2
+	keys := [][2]string{{"↑↓", "select"}, {"x", "end"}, {"X", "force"}, {"/", "filter"}, {"s", "sort"}, {"⇥", other}, {"?", "keys"}}
+	if row, ok := m.current(); ok && row.p == nil {
+		keys = [][2]string{{"↑↓", "select"}, {"⏎", "open"}, {"x", "stop its processes"}, {"/", "filter"}, {"s", "sort"}, {"⇥", other}, {"?", "keys"}}
+	}
+	clock := time.Now().Format("15:04:05")
+	limit := r.w - runewidth.StringWidth(clock) - 3
 	x := 1
 	for _, k := range keys {
 		if x+runewidth.StringWidth(k[0]+" "+k[1]) > limit {
 			break
 		}
-		x += c.text(x, y, k[0], fg(p.accent).strong())
-		x += c.text(x, y, " "+k[1]+"  ", fg(p.dim))
+		x += c.text(x, y, k[0], fg(p.dim).strong())
+		x += c.text(x, y, " "+k[1]+"  ", fg(p.faint))
 	}
-	c.right(m.w-1, y, right, fg(p.faint))
+	c.right(r.w-1, y, clock, fg(p.faint))
 }
 
 func (m *model) drawToasts(c *canvas) {
 	p := m.p
-	y := m.h - 2
-	if m.detailHeight() > 0 {
-		y = m.h - 1 - m.detailHeight() - 1
-	}
-	// The notices stack up from the bottom, all as wide as the widest.
+	y := m.listTop() + m.listHeight() - 1
+	// The notices stack up from the bottom of the list, all as wide as the
+	// widest.
 	w := 0
 	for _, t := range m.toasts {
 		w = max(w, runewidth.StringWidth(t.icon+"  "+t.text)+4)
@@ -717,6 +1045,7 @@ func (m *model) drawHelp(c *canvas) {
 		{"X", "force with SIGKILL, at once"},
 		{"/", "filter by name, folder or pid"},
 		{"s", "sort: cpu, memory, power, network, disk"},
+		{"click", "a total sorts by it, the title switches"},
 		{"g  G", "first, last"},
 		{"q", "close"},
 	}
@@ -725,6 +1054,44 @@ func (m *model) drawHelp(c *canvas) {
 		c.text(x+3, y+2+i, k[0], fg(p.accent).strong())
 		c.text(x+17, y+2+i, k[1], fg(p.fg), w-20)
 	}
+}
+
+// amount writes a metric's value for a column.
+func amount(k int, v float64) string {
+	switch k {
+	case mCPU:
+		return percent(v)
+	case mMem:
+		return size(v)
+	case mWatts:
+		return watts(v)
+	}
+	return rate(v)
+}
+
+// figure splits a total into the number and its unit, which is dimmer.
+func figure(k int, v float64) (string, string) {
+	switch k {
+	case mCPU:
+		if v < 10 {
+			return fmt.Sprintf("%.1f", v), "%"
+		}
+		return fmt.Sprintf("%.0f", v), "%"
+	case mWatts:
+		if v < 10 {
+			return fmt.Sprintf("%.2f", v), " W"
+		}
+		return fmt.Sprintf("%.1f", v), " W"
+	}
+	s := size(v)
+	num, unit := s, " B"
+	if last := s[len(s)-1]; last > '9' {
+		num, unit = s[:len(s)-1], " "+string(last)+"B"
+	}
+	if k == mNet || k == mDisk {
+		unit += "/s"
+	}
+	return num, unit
 }
 
 func percent(v float64) string {

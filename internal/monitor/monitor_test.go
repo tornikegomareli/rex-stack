@@ -1,7 +1,9 @@
 package monitor
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -118,15 +120,89 @@ func TestCanvas(t *testing.T) {
 	if n := c.text(0, 0, "abcdefghijkl", red); n != 10 || c.at(9, 0).ch != '…' {
 		t.Errorf("text is cut with an ellipsis: %d %q", n, c.at(9, 0).ch)
 	}
-	c.text(0, 1, "ab", red)
-	out := c.render()
-	if strings.Count(out, "38;2;255;0;0") != 2 {
-		t.Errorf("one color code a run: %q", out)
-	}
 	c.fill(0, 1, 10, 1, rgb{1, 2, 3})
 	c.text(0, 1, "x", red)
 	if !c.at(0, 1).st.hasBg {
 		t.Error("text on a filled area keeps the fill")
+	}
+}
+
+func TestDrawWritesOnlyChanges(t *testing.T) {
+	var out bytes.Buffer
+	tm := &term{out: &out}
+	c := newCanvas(10, 2, rgb{})
+	red := fg(rgb{255, 0, 0})
+	c.text(0, 0, "ab", red)
+	c.text(4, 1, "cd", red)
+	tm.draw(c)
+	first := out.String()
+	if !strings.HasPrefix(first, "\x1b[?2026h") || !strings.HasSuffix(first, "\x1b[?2026l") {
+		t.Errorf("a frame is one synchronized update: %q", first)
+	}
+	if strings.Count(first, "38;2;255;0;0") != 1 || !strings.Contains(first, "\x1b[2;5Hcd") {
+		t.Errorf("one color code, and a jump to the second word: %q", first)
+	}
+	out.Reset()
+	c.text(1, 0, "x", red)
+	tm.draw(c)
+	if got := out.String(); got != "\x1b[?2026h\x1b[0m\x1b[1;2H\x1b[38;2;255;0;0mx\x1b[?2026l" {
+		t.Errorf("only the changed cell: %q", got)
+	}
+	out.Reset()
+	tm.draw(c)
+	if got := out.String(); got != "\x1b[?2026h\x1b[0m\x1b[?2026l" {
+		t.Errorf("no change writes no cells: %q", got)
+	}
+}
+
+func TestParse(t *testing.T) {
+	var got []string
+	parse([]byte("j\x1b[A\x1b[6~\r\x03é\x1b[<0;5;3M\x1b[<0;5;3m\x1b[<65;1;1M\x1b"), func(e any) {
+		got = append(got, fmt.Sprint(e))
+	})
+	want := "j up pgdown enter ctrl+c é {4 2 0} {0 0 65} esc"
+	if strings.Join(got, " ") != want {
+		t.Errorf("got  %q\nwant %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestPlanFitsTheScreen(t *testing.T) {
+	for _, h := range []int{12, 20, 30, 40, 50, 64} {
+		l := plan(72, h)
+		parts := []rect{l.header, l.kpi, l.cpu, l.mem, l.list, l.detail, l.events}
+		end := 0
+		for _, r := range parts {
+			if r.h == 0 {
+				continue
+			}
+			if r.y < end {
+				t.Errorf("h %d: %+v overlaps the part above", h, r)
+			}
+			end = r.y + r.h
+		}
+		if end != h-1 {
+			t.Errorf("h %d: the parts end at %d, above the keys at %d", h, end, h-1)
+		}
+		if l.list.h < 7 {
+			t.Errorf("h %d: the list keeps five rows, got %d", h, l.list.h-2)
+		}
+	}
+}
+
+func TestStackEdges(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	c := newCanvas(10, 1, rgb{})
+	a, b := rgb{200, 0, 0}, rgb{0, 200, 0}
+	m.stack(c, 0, 0, 10, 1, []part{{0.25, a}, {0.5, b}}, 0.9)
+	// a ends at 2.5 cells: a cell half a, half b.
+	if p := c.at(2, 0); p.ch != '▌' || p.st.fg != a || p.st.bg != b {
+		t.Errorf("the edge cell: %q %+v", p.ch, p.st)
+	}
+	if p := c.at(8, 0); p.ch != '·' {
+		t.Errorf("the free part is a track: %q", p.ch)
+	}
+	if p := c.at(9, 0); p.ch != '╱' {
+		t.Errorf("past high, the track is hatched: %q", p.ch)
 	}
 }
 

@@ -87,6 +87,8 @@ type palette struct {
 	green, yellow, red, blue rgb
 	magenta, cyan, orange    rgb
 	accent, sel, panel       rgb
+	other, track             rgb    // machine use outside the agents, and the empty part of a bar
+	ramp                     [6]rgb // the agents' colors: one family, from mint to slate
 }
 
 // loadPalette asks the terminal for its colors, and Rex for its theme's
@@ -129,6 +131,10 @@ func loadPalette(block string) palette {
 	p.line = p.fg.mix(p.bg, 0.82)
 	p.sel = p.bg.mix(p.accent, 0.16)
 	p.panel = p.bg.mix(p.fg, 0.04)
+	p.other = p.fg.mix(p.bg, 0.68)
+	p.track = p.fg.mix(p.bg, 0.8)
+	p.ramp = [6]rgb{p.green.mix(p.fg, 0.35), p.green, p.green.mix(p.cyan, 0.5), p.cyan,
+		p.cyan.mix(p.blue, 0.6), p.blue.mix(p.dim, 0.45)}
 	return p
 }
 
@@ -159,14 +165,4 @@ func readAnsi(block string, ansi *[16]rgb) {
 			ansi[i] = rgb{uint8(r), uint8(g), uint8(b)}
 		}
 	}
-}
-
-// heat runs from green through amber to red as t goes from 0 to 1.
-func (p palette) heat(t float64) rgb {
-	// Low values stay green; the color turns faster near the top.
-	t = math.Pow(max(0, min(1, t)), 1.4)
-	if t < 0.5 {
-		return p.green.mix(p.yellow, t*2)
-	}
-	return p.yellow.mix(p.red, (t-0.5)*2)
 }

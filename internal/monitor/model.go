@@ -6,13 +6,14 @@ package monitor
 import (
 	"fmt"
 	"math"
+	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
+	"unicode/utf8"
 
 	"github.com/tornikegomareli/rex-stack/internal/tree"
 )
@@ -28,7 +29,8 @@ const (
 	frame      = time.Second / 20
 	rowEase    = 90 * time.Millisecond // rows and the cursor glide to their lines
 	pointEvery = 250 * time.Millisecond
-	points     = 240 // graph history: a minute
+	points     = 300 // history: 75 seconds
+	intro      = time.Second // on launch, the numbers count up from zero
 
 	// An item passes the one above it only when it is this much ahead, so rows
 	// don't trade places at every reading.
@@ -106,7 +108,8 @@ type shown struct {
 	born time.Time
 }
 
-type history struct{ cpu, mem, watts []float64 }
+// history is a row's readings, four a second, for each metric.
+type history [nMetrics][]float64
 
 // confirm is a question before a kill.
 type confirm struct {
@@ -143,17 +146,21 @@ type model struct {
 	orders  map[view][]string // the order on screen, for each view
 	rows    []row
 	shown   map[string]*shown   // keyed by view and row
-	hist    map[string]*history // keyed by series
-	host    []float64           // the machine's cpu history
+	hist    map[string]*history // keyed by series; "t" is all agents together
+	agentV  map[string]*metrics // each agent's numbers, as shown
+	rank    map[string]int      // each agent's place in the list, which picks its color
 	hostV   float64             // the machine's cpu, as shown
-	coreV   []float64
-	memV    [4]float64 // app, wired, compressed, cached, as shown
+	memV    [4]float64          // app, wired, compressed, cached, as shown
 	pointAt time.Time
+
+	events []event
+	watch  watch
 
 	cursor, top   int
 	topY, selY    float64
-	tabX          float64
 	w, h          int
+	lay           layout
+	introAt       time.Time
 	selKey        string
 	sortBy        [2]int
 	filter        string
@@ -170,65 +177,85 @@ type model struct {
 
 func newModel(p palette, o Options) *model {
 	return &model{p: p, o: o, open: map[string]bool{}, orders: map[view][]string{},
-		shown: map[string]*shown{}, hist: map[string]*history{}, dying: map[ident]*dying{}, paths: map[ident]string{},
-		started: time.Now(), last: time.Now()}
+		shown: map[string]*shown{}, hist: map[string]*history{}, agentV: map[string]*metrics{}, rank: map[string]int{},
+		dying: map[ident]*dying{}, paths: map[ident]string{}, started: time.Now(), last: time.Now()}
 }
 
 func Run(o Options) error {
-	m := newModel(loadPalette(o.Self), o)
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
-	s := newSampler()
+	pal := loadPalette(o.Self) // asks the terminal, so it comes before raw mode
+	t, err := openTerm()
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	m := newModel(pal, o)
+	m.resize(t.size())
+
+	input := make(chan any, 64)
+	go t.read(input)
+	samples := make(chan *snapshot, 1)
 	go func() {
+		s := newSampler()
 		tick := time.NewTicker(every)
-		defer tick.Stop()
 		for {
-			p.Send(sampleMsg(s.sample()))
+			samples <- s.sample()
 			<-tick.C
 		}
 	}()
+	winch := make(chan os.Signal, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	go tree.HoldWidth(o.Self, width)
-	_, err := p.Run()
-	return err
-}
 
-type (
-	sampleMsg *snapshot
-	frameMsg  time.Time
-)
-
-func (m *model) Init() tea.Cmd { return m.frame() }
-
-func (m *model) frame() tea.Cmd {
-	return tea.Tick(frame, func(t time.Time) tea.Msg { return frameMsg(t) })
-}
-
-func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.w, m.h = msg.Width, msg.Height
-		m.show()
-	case sampleMsg:
-		m.take(msg)
-	case frameMsg:
-		now := time.Time(msg)
-		m.step(now.Sub(m.last))
-		m.last = now
-		return m, m.frame()
-	case tea.MouseMsg:
-		m.mouse(msg)
-	case tea.KeyMsg:
-		return m, m.key(msg)
+	tick := time.NewTicker(frame)
+	defer tick.Stop()
+	for {
+		select {
+		case s := <-samples:
+			m.take(s)
+			continue // the next frame shows it
+		case e, ok := <-input:
+			if !ok || m.input(e) {
+				return nil
+			}
+		case <-winch:
+			m.resize(t.size())
+		case <-stop:
+			return nil
+		case now := <-tick.C:
+			m.step(now.Sub(m.last))
+			m.last = now
+		}
+		t.draw(m.draw())
 	}
-	return m, nil
+}
+
+func (m *model) resize(w, h int) {
+	m.w, m.h = w, h
+	m.lay = plan(w, h)
+	m.show()
+}
+
+// input handles a key or a click, and says whether to quit.
+func (m *model) input(e any) bool {
+	switch e := e.(type) {
+	case key:
+		return m.key(e)
+	case click:
+		m.mouse(e)
+	}
+	return false
 }
 
 // take uses a new reading: it records history, finds ended processes, and
 // rebuilds the rows.
 func (m *model) take(s *snapshot) {
 	if m.snap == nil {
-		m.hostV = s.cpu
-		m.memV = [4]float64{float64(s.mem.app), float64(s.mem.wired), float64(s.mem.compressed), float64(s.mem.cached)}
+		m.introAt = time.Now()
 	}
+	m.prune(s)
+	m.notice(s)
 	m.snap = s
 	if !m.picked {
 		for _, a := range s.agents {
@@ -256,7 +283,6 @@ func (m *model) record(s *snapshot) {
 		return
 	}
 	m.pointAt = s.at
-	m.host = push(m.host, s.cpu)
 	seen := map[string]bool{}
 	add := func(key string, v metrics) {
 		seen[key] = true
@@ -265,12 +291,20 @@ func (m *model) record(s *snapshot) {
 			h = &history{}
 			m.hist[key] = h
 		}
-		h.cpu, h.mem, h.watts = push(h.cpu, v[mCPU]), push(h.mem, v[mMem]), push(h.watts, v[mWatts])
+		for i := range v {
+			h[i] = push(h[i], v[i])
+		}
 	}
+	var total metrics
 	for _, a := range s.agents {
-		add("a"+a.key, agentMetrics(a))
+		v := agentMetrics(a)
+		for i := range v {
+			total[i] += v[i]
+		}
+		add("a"+a.key, v)
 		walk(a.root, func(p *proc) { add("p"+procKey(p), procMetrics(p)) })
 	}
+	add("t", total)
 	for k := range m.hist {
 		if !seen[k] {
 			delete(m.hist, k)
@@ -297,9 +331,11 @@ func (m *model) reap(s *snapshot) {
 		case !alive[id]:
 			delete(m.dying, id)
 			m.say("✓", d.name+" ended · freed "+size(float64(d.mem)), m.p.green)
+			m.log("✓", m.p.green, d.name, "ended · freed "+size(float64(d.mem)))
 		case d.sig == syscall.SIGTERM && !d.warned && time.Since(d.since) > termWait:
 			d.warned = true
 			m.say("!", d.name+" is still running · X forces it", m.p.yellow)
+			m.log("▲", m.p.yellow, d.name, "still runs after TERM")
 		}
 	}
 }
@@ -467,7 +503,11 @@ func (m *model) place() {
 		if parent := m.shown["a"+r.a.key]; m.view == agentsView && r.p != nil && parent != nil {
 			y = parent.y
 		}
-		m.shown[k] = &shown{y: y, v: r.target(), born: now}
+		born := now
+		if now.Sub(m.introAt) < intro {
+			born = now.Add(time.Duration(i) * 25 * time.Millisecond) // rows arrive one after another
+		}
+		m.shown[k] = &shown{y: y, v: r.target(), born: born}
 	}
 	for k := range m.shown {
 		if !seen[k] {
@@ -491,7 +531,26 @@ func near(target float64, i int) float64 {
 	return max(0.001, math.Abs(target)*0.001)
 }
 
-// step moves rows, numbers, the cursor and the tab marker one frame on.
+// counting says how far the launch count-up is, eased, and whether it still
+// runs. While it runs, numbers are their readings times this share.
+func (m *model) counting() (float64, bool) {
+	t := float64(time.Since(m.introAt)) / float64(intro)
+	if m.introAt.IsZero() || t >= 1 {
+		return 1, false
+	}
+	return 1 - math.Pow(1-t, 3), true
+}
+
+// follow moves a shown number toward its reading, or counts it up on launch.
+func (m *model) follow(v *float64, target float64, dt, tau time.Duration, near float64) {
+	if e, ok := m.counting(); ok {
+		*v = target * e
+		return
+	}
+	ease(v, target, dt, tau, near)
+}
+
+// step moves rows, numbers and the cursor one frame on.
 func (m *model) step(dt time.Duration) {
 	for i, r := range m.rows {
 		s := m.shown[m.rowKey(r)]
@@ -501,23 +560,27 @@ func (m *model) step(dt time.Duration) {
 		ease(&s.y, float64(i), dt, rowEase, 0.01)
 		t := r.target()
 		for k := range t {
-			ease(&s.v[k], t[k], dt, eases[k], near(t[k], k))
+			m.follow(&s.v[k], t[k], dt, eases[k], near(t[k], k))
 		}
 	}
 	ease(&m.topY, float64(m.top), dt, rowEase, 0.01)
 	ease(&m.selY, float64(m.cursor), dt, rowEase, 0.01)
-	ease(&m.tabX, float64(m.view), dt, 120*time.Millisecond, 0.005)
 	if s := m.snap; s != nil {
-		ease(&m.hostV, s.cpu, dt, 150*time.Millisecond, 0.0005)
-		for i, v := range s.cores {
-			if i >= len(m.coreV) {
-				m.coreV = append(m.coreV, v)
-			}
-			ease(&m.coreV[i], v, dt, 150*time.Millisecond, 0.002)
-		}
+		m.follow(&m.hostV, s.cpu, dt, 150*time.Millisecond, 0.0005)
 		mem := [4]uint64{s.mem.app, s.mem.wired, s.mem.compressed, s.mem.cached}
 		for i := range mem {
-			ease(&m.memV[i], float64(mem[i]), dt, 250*time.Millisecond, 1<<20)
+			m.follow(&m.memV[i], float64(mem[i]), dt, 250*time.Millisecond, 1<<20)
+		}
+		for _, a := range s.agents {
+			v := m.agentV[a.key]
+			if v == nil {
+				v = &metrics{}
+				m.agentV[a.key] = v
+			}
+			t := agentMetrics(a)
+			for k := range t {
+				m.follow(&v[k], t[k], dt, eases[k], near(t[k], k))
+			}
 		}
 	}
 	for len(m.toasts) > 0 && time.Since(m.toasts[0].born) > 4*time.Second {
@@ -525,8 +588,8 @@ func (m *model) step(dt time.Duration) {
 	}
 }
 
-func (m *model) key(msg tea.KeyMsg) tea.Cmd {
-	k := msg.String()
+// key handles a key press, and says whether to quit.
+func (m *model) key(k key) bool {
 	if m.ask != nil {
 		switch k {
 		case "y", "enter":
@@ -535,11 +598,11 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		case "n", "esc", "q":
 			m.ask = nil
 		}
-		return nil
+		return false
 	}
 	if m.help {
 		m.help = false
-		return nil
+		return false
 	}
 	if m.filtering {
 		switch k {
@@ -554,17 +617,17 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		case "ctrl+u":
 			m.filter = ""
 		default:
-			if msg.Type == tea.KeyRunes || k == " " {
-				m.filter += string(msg.Runes)
+			if utf8.RuneCountInString(string(k)) == 1 {
+				m.filter += string(k)
 			}
 		}
 		m.rebuild(false)
-		return nil
+		return false
 	}
 	half := max(1, m.listHeight()/2)
 	switch k {
 	case "q", "ctrl+c":
-		return tea.Quit
+		return true
 	case "esc":
 		if m.filter != "" {
 			m.filter = ""
@@ -582,7 +645,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		m.moveTo(0)
 	case "G", "end":
 		m.moveTo(len(m.rows) - 1)
-	case "tab", "1", "2":
+	case "tab", "shift+tab", "1", "2":
 		next := (m.view + 1) % 2
 		if k == "1" || k == "2" {
 			next = view(k[0] - '1')
@@ -599,8 +662,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			m.rebuild(false)
 		}
 	case "s":
-		m.sortBy[m.view] = (m.sortBy[m.view] + 1) % nMetrics
-		m.rebuild(true)
+		m.sortOn((m.sortBy[m.view] + 1) % nMetrics)
 	case "/":
 		m.filtering = true
 	case "x":
@@ -610,7 +672,12 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "?":
 		m.help = true
 	}
-	return nil
+	return false
+}
+
+func (m *model) sortOn(metric int) {
+	m.sortBy[m.view] = metric
+	m.rebuild(true)
 }
 
 func (m *model) switchTo(v view) {
@@ -637,22 +704,27 @@ func (m *model) switchTo(v view) {
 	m.rebuild(false)
 }
 
-func (m *model) mouse(msg tea.MouseMsg) {
+// mouse handles a click: the title switches views, a number on top sorts by
+// it, and a row is selected, then opened.
+func (m *model) mouse(e click) {
 	switch {
-	case msg.Button == tea.MouseButtonWheelDown:
+	case m.ask != nil || m.help:
+	case e.button == 65:
 		m.moveTo(m.cursor + 3)
-	case msg.Button == tea.MouseButtonWheelUp:
+	case e.button == 64:
 		m.moveTo(m.cursor - 3)
-	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
-		if msg.Y == 0 {
-			for v, span := range m.tabSpans() {
-				if msg.X >= span[0] && msg.X < span[1] {
-					m.switchTo(view(v))
-				}
+	case e.button == 0:
+		if e.y == m.lay.header.y && e.x < 24 {
+			m.switchTo((m.view + 1) % 2)
+			return
+		}
+		if k := m.lay.kpi; e.y >= k.y && e.y < k.y+k.h {
+			if i := e.x * m.kpiCount() / max(1, m.w); i < m.kpiCount() {
+				m.sortOn(i)
 			}
 			return
 		}
-		i := m.rowAt(msg.Y - m.listTop())
+		i := m.rowAt(e.y - m.listTop())
 		if i < 0 {
 			return
 		}
@@ -801,13 +873,23 @@ func (m *model) kill(targets []*proc, sig syscall.Signal) {
 		}
 	}
 	name := map[syscall.Signal]string{syscall.SIGTERM: "TERM", syscall.SIGKILL: "KILL"}[sig]
+	what, count := "", fmt.Sprintf(" to %d %s", sent, plural(sent, "process", "processes"))
+	if len(targets) == 1 {
+		what = targets[0].name
+		if sent == 1 {
+			count = ""
+		}
+	}
 	switch {
 	case refused > 0 && sent == 0:
 		m.say("✕", "macOS refused the signal", m.p.red)
+		m.log("✕", m.p.red, what, "macOS refused "+name)
 	case refused > 0:
 		m.say("!", fmt.Sprintf("sent %s to %d · %d refused", name, sent, refused), m.p.yellow)
+		m.log("▲", m.p.yellow, what, fmt.Sprintf("%s to %d · %d refused", name, sent, refused))
 	case sent > 0:
 		m.say("→", fmt.Sprintf("sent %s to %d %s", name, sent, plural(sent, "process", "processes")), m.p.accent)
+		m.log("→", m.p.accent, what, "sent "+name+count)
 	}
 }
 
