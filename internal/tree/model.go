@@ -83,6 +83,9 @@ func Run(o Options) error {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("%s is not a folder", dir)
 	}
+	// Actions that read the pane's folder, such as checkpoints, then get the
+	// project's folder.
+	os.Chdir(dir)
 	m := &model{th: diffview.LoadTheme(), root: newRoot(dir), git: &gitState{}, clickRow: -1}
 	if err := m.root.load(); err != nil {
 		return err

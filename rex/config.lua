@@ -72,10 +72,17 @@ if opts.ide ~= false then
 end
 
 -- Checkpoints: the event script saves one each time an agent ends a turn.
-local function pick_checkpoint(dir)
-  local list = rex.json.decode(run{ BIN, "checkpoint", "list", "--dir", dir })
+local function checkpoint_items(dir)
+  local r = rex.exec{ BIN, "checkpoint", "list", "--dir", dir }
+  if not (r and r.ok) then
+    -- Most often the pane's folder is not in a git repository.
+    local why = r and r.stderr:gsub("^rexstack: ", ""):gsub("%s+$", "") or "rexstack did not run"
+    local home = os.getenv("HOME") or ""
+    local shown = dir:sub(1, #home) == home and "~" .. dir:sub(#home + 1) or dir
+    return { { id = "", title = "No checkpoints here", subtitle = shown .. ": " .. why } }
+  end
   local items = {}
-  for _, e in ipairs(list) do
+  for _, e in ipairs(rex.json.decode(r.stdout)) do
     local stat = string.format("+%d −%d · %d %s", e.adds, e.dels, e.files, e.files == 1 and "file" or "files")
     items[#items + 1] = {
       id = e.commit,
@@ -88,7 +95,11 @@ local function pick_checkpoint(dir)
   if #items == 0 then
     items[1] = { id = "", title = "No checkpoints yet", subtitle = "One appears when an agent ends a turn in this repository" }
   end
-  return rex.ui.pick{ title = "Checkpoints", placeholder = "Filter by note, file or agent", items = items }
+  return items
+end
+
+local function pick_checkpoint(dir)
+  return rex.ui.pick{ title = "Checkpoints", placeholder = "Filter by note, file or agent", items = checkpoint_items(dir) }
 end
 
 if opts.checkpoints ~= false then
