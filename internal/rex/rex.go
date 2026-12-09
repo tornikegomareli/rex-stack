@@ -73,6 +73,9 @@ func Call(session, method string, args, out any) error {
 	return json.Unmarshal(stdout.Bytes(), out)
 }
 
+// ErrNoBlock means Rex has no block with the id.
+var ErrNoBlock = errors.New("no such block")
+
 // Place says where a block is.
 type Place struct {
 	Session string
@@ -95,7 +98,7 @@ func Locate(block string) (Place, error) {
 		return Place{}, err
 	}
 	if len(res.Results) == 0 || res.Results[0].Status != "resolved" {
-		return Place{}, fmt.Errorf("no block %s", block)
+		return Place{}, fmt.Errorf("%w: %s", ErrNoBlock, block)
 	}
 	t := res.Results[0].Target
 	return Place{Session: t.SessionID, Window: t.WindowID}, nil
