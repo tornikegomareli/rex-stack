@@ -357,7 +357,10 @@ const treeWidth = 40
 func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMsg {
 	// nvim goes between the tree and the rest of the window, and the tree keeps
 	// its width. With nothing else in the window, the tree gives nvim most of it.
-	anchor, side, keep := o.self, "after", treeWidth
+	anchor, side, keep, ratio := o.self, "after", treeWidth, 0.5
+	if share := share(place.Session, layout, o.self, treeWidth); share > 0 {
+		ratio = share
+	}
 	if p := layout.parent(o.self); p != nil && p.Split.Direction == "horizontal" {
 		keep = o.width
 		if p.Split.Before.BlockID == o.self {
@@ -369,11 +372,13 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 	var res struct {
 		BlockIDs []string `json:"block_ids"`
 	}
+	resume := rex.PauseBalance()
 	err := rex.Call(place.Session, "session.new_split", map[string]any{
 		"session_id": place.Session,
 		"anchor_id":  anchor,
 		"direction":  "horizontal",
 		"side":       side,
+		"ratio":      ratio,
 		"focus":      true,
 		"layout": map[string]any{"block": map[string]any{
 			"flavor": rex.Shell,
@@ -382,6 +387,7 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 			"options": map[string]any{"command": []string{"nvim", path}, "interactive": true, "cwd": o.root},
 		}},
 	}, &res)
+	resume()
 	if err != nil {
 		return openedMsg{err: err}
 	}
@@ -399,6 +405,55 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 		}
 	}
 	return openedMsg{err: errors.New("nvim did not start")}
+}
+
+// OpenSide opens a pane cols wide on one side of the window that holds block,
+// across its whole height, and runs command in it.
+func OpenSide(block, label, side string, cols int, command []string) error {
+	place, layout, err := tiled(block)
+	if err != nil {
+		return err
+	}
+	ratio := 0.5
+	if share := share(place.Session, layout, block, cols); share > 0 {
+		ratio = share
+		if side == "after" {
+			ratio = 1 - share
+		}
+	}
+	resume := rex.PauseBalance()
+	defer resume()
+	return rex.Call(place.Session, "session.new_split", map[string]any{
+		"session_id": place.Session,
+		"anchor_id":  layout.id(),
+		"direction":  "horizontal",
+		"side":       side,
+		"ratio":      ratio,
+		"focus":      true,
+		"layout": map[string]any{"block": map[string]any{
+			"flavor":  rex.Shell,
+			"label":   label,
+			"options": map[string]any{"command": command, "shell": "none"},
+		}},
+	}, nil)
+}
+
+// share is the part of the window's width that cols columns take, measured
+// from block's size. It is 0 when no window shows block.
+func share(session string, layout *layoutNode, block string, cols int) float64 {
+	n := layout.find(block)
+	if n == nil || n.Rect[2] <= 0 {
+		return 0
+	}
+	var size struct {
+		Columns int     `json:"columns"`
+		Owner   *string `json:"owner"`
+	}
+	if rex.Call(session, rex.Terminal+".size", map[string]any{"block_id": block}, &size) != nil || size.Columns == 0 || size.Owner == nil {
+		return 0
+	}
+	window := float64(size.Columns) / n.Rect[2]
+	return min(0.5, float64(cols)/window)
 }
 
 // HoldWidth keeps a pane cols wide while a new layout settles. With

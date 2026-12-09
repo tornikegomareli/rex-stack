@@ -144,10 +144,9 @@ if opts.checkpoints ~= false then
   bind("c", "ctrl+alt+shift+z", "rexstack_checkpoints")
 end
 
--- A pane across the whole height of the window, on one side, labeled label.
--- The key focuses the pane, and closes it when it has the focus. The program
--- in the pane sets its own width.
-local function side_pane(ctx, label, side, command)
+-- A pane cols wide across the whole height of the window, on one side,
+-- labeled label. The key focuses the pane, and closes it when it has the focus.
+local function side_pane(ctx, label, side, cols, command)
   local view = rex.session.view{ session_id = ctx.session_id }
   for _, w in ipairs(view and view.windows or {}) do
     local tiled, here, pane
@@ -170,14 +169,11 @@ local function side_pane(ctx, label, side, command)
       elseif pane then
         return rex.session.focus_block{ session_id = ctx.session_id, block_id = pane }
       end
-      local root = tiled.layout
-      return rex.session.new_split{
-        anchor_id = root.block_id or root.split.split_id,
-        direction = "horizontal",
-        side = side,
-        focus = true,
-        layout = rex.layout.block{ flavor = SHELL, label = label, options = { command = command, shell = "none" } },
-      }
+      local argv = { BIN, "pane", "--block", ctx.block_id, "--label", label, "--side", side, "--cols", tostring(cols), "--" }
+      for _, arg in ipairs(command) do
+        argv[#argv + 1] = arg
+      end
+      return run(argv)
     end
   end
 end
@@ -192,7 +188,7 @@ if opts.files ~= false then
     category = "rex-stack",
     keywords = "files tree explorer neo-tree sidebar project folder open browse",
     run = function(ctx)
-      return side_pane(ctx, "files", "before", { BIN, "tree", "--dir", cwd_of(ctx.block_id) or os.getenv("HOME") })
+      return side_pane(ctx, "files", "before", 40, { BIN, "tree", "--dir", cwd_of(ctx.block_id) or os.getenv("HOME") })
     end,
   }
   bind("e", "ctrl+alt+shift+e", "rexstack_files")
@@ -207,7 +203,7 @@ if opts.monitor ~= false then
     category = "rex-stack",
     keywords = "monitor resources cpu memory ram disk network ports processes agent usage top btop",
     run = function(ctx)
-      return side_pane(ctx, "monitor", "after", { BIN, "monitor", "--pane", ctx.block_id })
+      return side_pane(ctx, "monitor", "after", 64, { BIN, "monitor", "--pane", ctx.block_id })
     end,
   }
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")

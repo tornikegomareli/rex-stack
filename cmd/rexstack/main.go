@@ -11,6 +11,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
 	"github.com/tornikegomareli/rex-stack/internal/monitor"
+	"github.com/tornikegomareli/rex-stack/internal/rex"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
 	"github.com/tornikegomareli/rex-stack/internal/tree"
 )
@@ -24,7 +25,9 @@ const usage = `usage:
   rexstack checkpoint restore --dir D COMMIT
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
   rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
-  rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine`
+  rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine
+  rexstack pane --block B --label L --side before|after --cols N -- COMMAND...
+                                             open a side pane beside the window that holds B`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -60,6 +63,24 @@ func main() {
 		pane := fs.String("pane", "", "the pane whose agent starts open")
 		fs.Parse(os.Args[2:])
 		if err := monitor.Run(monitor.Options{Pane: *pane, Self: os.Getenv("REX_BLOCK")}); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "pane":
+		fs := flag.NewFlagSet("pane", flag.ExitOnError)
+		block := fs.String("block", "", "a pane in the window")
+		label := fs.String("label", "", "the new pane's label")
+		side := fs.String("side", "before", "before for the left, after for the right")
+		cols := fs.Int("cols", 40, "the new pane's width in columns")
+		fs.Parse(os.Args[2:])
+		if *block == "" || fs.NArg() == 0 {
+			exit(2, usage)
+		}
+		if err := tree.OpenSide(*block, *label, *side, *cols, fs.Args()); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "balance-on":
+		// PauseBalance starts this to turn Autobalance Splits back on.
+		if err := rex.ResumeBalance(); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	default:
