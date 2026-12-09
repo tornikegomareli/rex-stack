@@ -343,7 +343,11 @@ func (m *model) settle(keys []string, value func(string) float64, full bool) []s
 		}
 	}
 	sort.SliceStable(added, func(i, j int) bool { return value(added[i]) > value(added[j]) })
-	order = append(order, added...)
+	// A new item goes in at its place, above the first item it leads.
+	for _, k := range added {
+		i := sort.Search(len(order), func(i int) bool { return value(order[i]) < value(k) })
+		order = append(order[:i], append([]string{k}, order[i:]...)...)
+	}
 	if !full {
 		margin := margins[m.sortBy[m.view]]
 		for range order {

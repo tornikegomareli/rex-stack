@@ -282,3 +282,14 @@ func TestSignalTree(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRowsGoInAtTheirPlace(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	a, b := agentWith("a", 50), agentWith("b", 10)
+	m.take(&snapshot{agents: []*agent{a, b}})
+	c := agentWith("c", 12) // too small a lead to pass b, but new rows skip that wait
+	m.take(&snapshot{agents: []*agent{a, b, c}})
+	if got := strings.Join(m.orders[agentsView], " "); got != "a c b" {
+		t.Errorf("c goes between a and b: %s", got)
+	}
+}
