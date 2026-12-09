@@ -24,18 +24,6 @@ func (m *model) cols() (spark, io bool) {
 	return m.w >= 56, m.w >= 44
 }
 
-func (m *model) rightWidth() int {
-	spark, io := m.cols()
-	w := 14 // cpu and memory
-	if io {
-		w += 14
-	}
-	if spark {
-		w += 9
-	}
-	return w + 1
-}
-
 func (m *model) detailHeight() int {
 	if m.h >= 24 {
 		return detailLines
@@ -63,9 +51,23 @@ func (m *model) View() string {
 	case len(m.rows) == 0:
 		lines = append(lines, " "+dim.Render("No agents run in Rex."), " "+dim.Render("Start Claude Code, Codex or another agent in a pane."))
 	default:
-		for i := m.top; i < m.top+list && i < len(m.rows); i++ {
-			lines = append(lines, m.renderRow(i))
+		// Each row is drawn where it is now, as it moves to its place. The
+		// cursor's row is drawn last, so it stays in sight when rows cross.
+		body := make([]string, list)
+		draw := func(i int) {
+			if y, ok := m.line(m.rows[i]); ok && y >= 0 && y < list {
+				body[y] = m.renderRow(i)
+			}
 		}
+		for i := range m.rows {
+			if i != m.cursor {
+				draw(i)
+			}
+		}
+		if m.cursor < len(m.rows) {
+			draw(m.cursor)
+		}
+		lines = append(lines, body...)
 	}
 	for len(lines) < headerLines+list {
 		lines = append(lines, "")
@@ -88,13 +90,15 @@ func (m *model) title() string {
 }
 
 func (m *model) cpuLine() string {
-	value := fmt.Sprintf(" %3.0f%% of %d cores ", m.snap.cpu*100, m.snap.cores)
+	value := fmt.Sprintf(" %3.0f%% of %d cores ", m.host[0]*100, m.snap.cores)
 	w := max(4, m.w-5-runewidth.StringWidth(value))
-	return " " + lipgloss.NewStyle().Foreground(m.th.Dim).Render("CPU ") + m.spark(m.snap.cpuHist, 1, w, false) + value
+	graph := &pen{}
+	m.spark(graph, m.snap.cpuHist, 1, w)
+	return " " + lipgloss.NewStyle().Foreground(m.th.Dim).Render("CPU ") + graph.String() + value
 }
 
 func (m *model) memLine() string {
-	used, total := float64(m.snap.memUsed), float64(max(1, m.snap.memTotal))
+	used, total := m.host[1], float64(max(1, m.snap.memTotal))
 	value := fmt.Sprintf(" %s of %s ", size(used), size(total))
 	w := max(4, m.w-5-runewidth.StringWidth(value))
 	share := used / total
@@ -131,26 +135,52 @@ func (m *model) columns() string {
 
 func (m *model) renderRow(i int) string {
 	r := m.rows[i]
-	sel := i == m.cursor
-	paint := func(fg lipgloss.TerminalColor) lipgloss.Style {
-		s := lipgloss.NewStyle().Foreground(fg)
-		if sel {
-			s = s.Background(m.th.Cursor)
-		}
-		return s
+	var bg lipgloss.TerminalColor
+	if i == m.cursor {
+		bg = m.th.Cursor
 	}
-	text := lipgloss.NoColor{}
-	var left string
-	var cpu, read, write, in, out float64
-	var mem uint64
-	var hist []float64
+	v := r.target()
+	if s := m.shown[r.id()]; s != nil {
+		v = s.v
+	}
+	cpu, mem, net, disk := v[0], v[1], v[2], v[3]
+
+	// The right side, a fixed width: the graph, then the numbers.
+	right := &pen{bg: bg}
+	rightW := 6 + 1 + 6 + 1
+	spark, io := m.cols()
+	// Processes have no graph, so their names can use its columns.
+	if spark && r.p == nil {
+		m.spark(right, r.a.cpuHist, 100, 8)
+		right.write(" ", nil, false)
+		rightW += 9
+	}
+	m.num(right, fmt.Sprintf("%.1f%%", cpu), cpu, m.cpuColor(cpu))
+	right.write(" ", nil, false)
+	m.num(right, size(mem), mem, nil)
+	if io {
+		right.write(" ", nil, false)
+		m.num(right, size(net), net, nil)
+		right.write(" ", nil, false)
+		m.num(right, size(disk), disk, nil)
+		rightW += 14
+	}
+	right.write(" ", nil, false)
+
+	// The left side: the name, cut to the room that is left.
+	type part struct {
+		text string
+		fg   lipgloss.TerminalColor
+		bold bool
+	}
+	var parts []part
 	if r.p == nil {
 		a := r.a
 		chev := chevronR
 		if m.open[a.key] {
 			chev = chevronD
 		}
-		dot, color := "○", m.th.Dim
+		dot, color := "○", lipgloss.TerminalColor(m.th.Dim)
 		switch a.state {
 		case "working":
 			dot, color = "●", m.th.Green
@@ -159,53 +189,38 @@ func (m *model) renderRow(i int) string {
 		case "error":
 			dot, color = "●", m.th.Red
 		}
-		left = paint(m.th.Dim).Render(" "+chev+" ") + paint(color).Render(dot+" ") +
-			paint(text).Bold(true).Render(a.app) + paint(text).Render(" ") + paint(m.th.Dim).Render(a.folder)
-		cpu, mem, read, write, in, out, hist = a.cpu, a.mem, a.read, a.write, a.in, a.out, a.cpuHist
+		parts = []part{{" " + chev + " ", m.th.Dim, false}, {dot + " ", color, false}, {a.app, nil, true}, {" ", nil, false}, {a.folder, m.th.Dim, false}}
 	} else {
-		p := r.p
-		left = paint(m.th.Dim).Render("     "+r.prefix) + paint(text).Render(p.name)
-		if len(p.ports) > 0 {
-			left += paint(m.th.Accent).Render(" " + ports(p.ports))
+		parts = []part{{"     " + r.prefix, m.th.Dim, false}, {r.p.name, nil, false}}
+		if len(r.p.ports) > 0 {
+			parts = append(parts, part{" " + ports(r.p.ports), m.th.Accent, false})
 		}
-		cpu, mem, read, write, in, out = p.cpu, p.mem, p.read, p.write, p.in, p.out
 	}
-
-	spark, io := m.cols()
-	right := ""
-	// Processes have no graph, so their names can use its columns.
-	if spark && r.p == nil {
-		right += m.spark(hist, 100, 8, sel) + paint(text).Render(" ")
+	room := m.w - rightW - 1
+	left := &pen{bg: bg}
+	used := 0
+	for _, p := range parts {
+		w := runewidth.StringWidth(p.text)
+		if used+w > room {
+			p.text = runewidth.Truncate(p.text, max(0, room-used), "…")
+			w = runewidth.StringWidth(p.text)
+		}
+		left.write(p.text, p.fg, p.bold)
+		if used += w; used >= room {
+			break
+		}
 	}
-	right += m.num(fmt.Sprintf("%.1f%%", cpu), cpu, m.cpuColor(cpu), sel) + paint(text).Render(" ")
-	right += m.num(size(float64(mem)), float64(mem), nil, sel)
-	if io {
-		right += paint(text).Render(" ") + m.num(size(in+out), in+out, nil, sel)
-		right += paint(text).Render(" ") + m.num(size(read+write), read+write, nil, sel)
-	}
-	right += paint(text).Render(" ")
-
-	room := m.w - lipgloss.Width(right) - 1
-	if lipgloss.Width(left) > room {
-		left = cut(left, room)
-	}
-	gap := max(0, room-lipgloss.Width(left)) + 1
-	return left + paint(text).Render(strings.Repeat(" ", gap)) + right
+	left.write(strings.Repeat(" ", max(1, m.w-rightW-used)), nil, false)
+	return left.String() + right.String()
 }
 
-// num shows a value six columns wide, dim when it is zero.
-func (m *model) num(s string, v float64, color lipgloss.TerminalColor, sel bool) string {
-	st := lipgloss.NewStyle()
-	if sel {
-		st = st.Background(m.th.Cursor)
-	}
+// num writes a value six columns wide, dim when it is zero.
+func (m *model) num(p *pen, s string, v float64, color lipgloss.TerminalColor) {
 	if v < 0.05 {
-		return st.Foreground(m.th.Dim).Render(fmt.Sprintf("%6s", "·"))
+		p.write(fmt.Sprintf("%6s", "·"), m.th.Dim, false)
+		return
 	}
-	if color != nil {
-		st = st.Foreground(color)
-	}
-	return st.Render(fmt.Sprintf("%6s", s))
+	p.write(fmt.Sprintf("%6s", s), color, false)
 }
 
 func (m *model) cpuColor(cpu float64) lipgloss.TerminalColor {
@@ -220,7 +235,7 @@ func (m *model) cpuColor(cpu float64) lipgloss.TerminalColor {
 
 // spark draws the newest values as bars, w columns wide. top is the value of a
 // full bar; a bigger value raises it.
-func (m *model) spark(vals []float64, top float64, w int, sel bool) string {
+func (m *model) spark(p *pen, vals []float64, top float64, w int) {
 	bars := []rune("▁▂▃▄▅▆▇█")
 	if len(vals) > w {
 		vals = vals[len(vals)-w:]
@@ -228,12 +243,7 @@ func (m *model) spark(vals []float64, top float64, w int, sel bool) string {
 	for _, v := range vals {
 		top = max(top, v)
 	}
-	var b strings.Builder
-	st := lipgloss.NewStyle()
-	if sel {
-		st = st.Background(m.th.Cursor)
-	}
-	b.WriteString(st.Render(strings.Repeat(" ", w-len(vals))))
+	p.write(strings.Repeat(" ", w-len(vals)), nil, false)
 	for _, v := range vals {
 		share := v / top
 		i := min(len(bars)-1, int(share*float64(len(bars))))
@@ -246,9 +256,8 @@ func (m *model) spark(vals []float64, top float64, w int, sel bool) string {
 		case share >= 0.3:
 			color = yellow
 		}
-		b.WriteString(st.Foreground(color).Render(string(bars[i])))
+		p.write(string(bars[i]), color, false)
 	}
-	return b.String()
 }
 
 // braille draws an area graph h rows high and w columns wide. Each column
@@ -328,7 +337,11 @@ func (m *model) detail() []string {
 	}
 	top := max(10, peak)
 	cpuColors := []lipgloss.TerminalColor{m.th.Red, yellow, m.th.Green}
-	values := []string{fmt.Sprintf("%.1f%%", a.cpu), "peak " + fmt.Sprintf("%.0f%%", peak), ""}
+	v := row{a: a}.target()
+	if s := m.shown[a.key]; s != nil {
+		v = s.v
+	}
+	values := []string{fmt.Sprintf("%.1f%%", v[0]), "peak " + fmt.Sprintf("%.0f%%", peak), ""}
 	for i, row := range braille(a.cpuHist, top, gw, 3) {
 		lines = append(lines, label("CPU", i == 0)+lipgloss.NewStyle().Foreground(cpuColors[i]).Render(row)+dim.Render(fmt.Sprintf(" %10s", values[i])))
 	}
@@ -336,7 +349,7 @@ func (m *model) detail() []string {
 	for _, v := range a.memHist {
 		memTop = max(memTop, v*1.1)
 	}
-	values = []string{size(float64(a.mem)), ""}
+	values = []string{size(v[1]), ""}
 	for i, row := range braille(a.memHist, memTop, gw, 2) {
 		lines = append(lines, label("MEM", i == 0)+lipgloss.NewStyle().Foreground(magenta).Render(row)+dim.Render(fmt.Sprintf(" %10s", values[i])))
 	}

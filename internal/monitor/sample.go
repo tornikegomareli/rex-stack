@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	keep       = 300             // samples of history, one a second
-	panesEvery = 3 * time.Second // how often to ask Rex for the panes
+	every      = 500 * time.Millisecond // how often to read the processes
+	keep       = 600                    // samples of history: 5 minutes
+	netEvery   = time.Second            // how often to run nettop
+	panesEvery = 3 * time.Second        // how often to ask Rex for the panes
 )
 
 // proc is one process and what it uses now. Rates are per second; cpu is a
@@ -47,7 +49,9 @@ type history struct{ cpu, mem []float64 }
 
 type sampler struct {
 	prev     map[ident]usage
-	prevNet  map[ident][2]float64
+	prevNet  map[ident][2]float64 // byte totals at the last nettop run
+	netRates map[ident][2]float64 // bytes per second since the run before
+	netAt    time.Time
 	names    map[ident]string
 	prevAt   time.Time
 	host     [2]uint64
@@ -59,7 +63,8 @@ type sampler struct {
 }
 
 func newSampler() *sampler {
-	return &sampler{prev: map[ident]usage{}, prevNet: map[ident][2]float64{}, names: map[ident]string{}, hist: map[string]*history{}}
+	return &sampler{prev: map[ident]usage{}, prevNet: map[ident][2]float64{}, netRates: map[ident][2]float64{},
+		names: map[ident]string{}, hist: map[string]*history{}}
 }
 
 func push(h []float64, v float64) []float64 {
@@ -119,8 +124,17 @@ func (s *sampler) sample() *snapshot {
 	}
 
 	refs := findAgents(s.panes, alive, children, name)
-	net := netTotals()
-	prev, prevNet := map[ident]usage{}, map[ident][2]float64{}
+	// nettop costs more than the rest, so it runs once a second, and the rates
+	// it gives hold until the next run.
+	var net map[int][2]float64
+	prevNet, netDt := s.prevNet, now.Sub(s.netAt).Seconds()
+	if now.Sub(s.netAt) >= netEvery {
+		net = netTotals()
+		s.netAt = now
+		prevNet = map[ident][2]float64{}
+		s.netRates = map[ident][2]float64{}
+	}
+	prev := map[ident]usage{}
 	var build func(pid int, ports map[int][]int) *proc
 	build = func(pid int, ports map[int][]int) *proc {
 		id := byPid[pid]
@@ -136,12 +150,16 @@ func (s *sampler) sample() *snapshot {
 		}
 		if t, ok := net[pid]; ok {
 			prevNet[id] = t
-			if was, ok := s.prevNet[id]; ok && dt > 0 {
-				p.in = max(0, t[0]-was[0]) / dt
-				p.out = max(0, t[1]-was[1]) / dt
+			if was, ok := s.prevNet[id]; ok && netDt > 0 {
+				s.netRates[id] = [2]float64{max(0, t[0]-was[0]) / netDt, max(0, t[1]-was[1]) / netDt}
 			}
 		}
-		for _, k := range children(pid) {
+		r := s.netRates[id]
+		p.in, p.out = r[0], r[1]
+		// Children in the order they started, so rows don't trade places.
+		kids := append([]int(nil), children(pid)...)
+		sort.Ints(kids)
+		for _, k := range kids {
 			p.kids = append(p.kids, build(k, ports))
 		}
 		return p
@@ -162,7 +180,6 @@ func (s *sampler) sample() *snapshot {
 			if p.pid != r.pid {
 				a.ports = append(a.ports, p.ports...)
 			}
-			sort.Slice(p.kids, func(i, j int) bool { return p.kids[i].cpu > p.kids[j].cpu })
 			for _, k := range p.kids {
 				add(k)
 			}

@@ -4,7 +4,9 @@
 package monitor
 
 import (
+	"math"
 	"sort"
+	"strconv"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -18,15 +20,55 @@ type Options struct {
 	Self string // the monitor's own pane
 }
 
-const width = 64 // columns the monitor's pane takes
+const (
+	width = 64 // columns the monitor's pane takes
 
-type sampleMsg *snapshot
+	// Shown numbers and rows move toward their new values, so they change
+	// smoothly between samples. Each closes 63% of the gap in this time.
+	valueEase = 300 * time.Millisecond
+	rowEase   = 90 * time.Millisecond
+	frame     = time.Second / 30
+
+	// An agent passes the one above it only when it is this much ahead, so
+	// rows don't trade places at every sample.
+	passBy = 1.25
+)
+
+type (
+	sampleMsg *snapshot
+	frameMsg  time.Time
+)
 
 // row is an agent, or with p set, one of its processes.
 type row struct {
 	a      *agent
 	p      *proc
 	prefix string
+}
+
+func (r row) id() string {
+	if r.p == nil {
+		return r.a.key
+	}
+	return r.a.key + "/" + strconv.Itoa(r.p.pid)
+}
+
+// metrics are the numbers a row shows: cpu, memory, network and disk.
+type metrics [4]float64
+
+func (r row) target() metrics {
+	if r.p == nil {
+		a := r.a
+		return metrics{a.cpu, float64(a.mem), a.in + a.out, a.read + a.write}
+	}
+	p := r.p
+	return metrics{p.cpu, float64(p.mem), p.in + p.out, p.read + p.write}
+}
+
+// shown is where a row is drawn and the numbers it shows now.
+type shown struct {
+	y float64
+	v metrics
 }
 
 var sorts = []string{"cpu", "memory", "network", "disk"}
@@ -36,21 +78,27 @@ type model struct {
 	o            Options
 	snap         *snapshot
 	open         map[string]bool
+	order        []string // agents, top first
 	rows         []row
+	shown        map[string]*shown
+	host         [2]float64 // machine cpu share and memory used, as shown
 	cursor, top  int
+	topY         float64 // the first line drawn, moving toward top
 	w, h         int
 	selKey       string
 	selPid       int
 	sortBy       int
 	help, picked bool
+	ticking      bool
+	last         time.Time
 }
 
 func Run(o Options) error {
-	m := &model{th: diffview.LoadTheme(), o: o, open: map[string]bool{}}
+	m := &model{th: diffview.LoadTheme(), o: o, open: map[string]bool{}, shown: map[string]*shown{}}
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	s := newSampler()
 	go func() {
-		tick := time.NewTicker(time.Second)
+		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
 			p.Send(sampleMsg(s.sample()))
@@ -70,8 +118,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 		m.show()
 	case sampleMsg:
+		if m.snap == nil {
+			m.host = [2]float64{msg.cpu, float64(msg.memUsed)}
+		}
 		m.snap = msg
-		m.sortAgents()
 		if !m.picked {
 			for _, a := range m.snap.agents {
 				if a.key == m.o.Pane {
@@ -79,14 +129,106 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		m.reorder(false)
 		m.flatten()
 		m.restore()
+	case frameMsg:
+		now := time.Time(msg)
+		dt := now.Sub(m.last)
+		m.last = now
+		if m.step(dt) {
+			return m, m.frame()
+		}
+		m.ticking = false
+		return m, nil
 	case tea.MouseMsg:
 		m.mouse(msg)
 	case tea.KeyMsg:
-		return m, m.key(msg)
+		if cmd := m.key(msg); cmd != nil {
+			return m, cmd
+		}
 	}
-	return m, nil
+	return m, m.animate()
+}
+
+// animate starts drawing frames, if they are not running.
+func (m *model) animate() tea.Cmd {
+	if m.ticking || m.snap == nil {
+		return nil
+	}
+	m.ticking = true
+	m.last = time.Now()
+	return m.frame()
+}
+
+func (m *model) frame() tea.Cmd {
+	return tea.Tick(frame, func(t time.Time) tea.Msg { return frameMsg(t) })
+}
+
+// ease moves v toward target over dt, and says whether it still moves. It
+// stops once v is within near of target.
+func ease(v *float64, target float64, dt, tau time.Duration, near float64) bool {
+	*v += (target - *v) * (1 - math.Exp(-dt.Seconds()/tau.Seconds()))
+	if math.Abs(target-*v) <= near {
+		*v = target
+		return false
+	}
+	return true
+}
+
+// near is how close a shown number must come to stop moving: well below what
+// the view can show.
+func near(target float64, i int) float64 {
+	if i == 0 {
+		return 0.02 // cpu, shown to 0.1%
+	}
+	return max(0.5, math.Abs(target)*0.001)
+}
+
+// step moves every row and number one frame on, and says whether any still
+// moves.
+func (m *model) step(dt time.Duration) bool {
+	moving := false
+	for i, r := range m.rows {
+		s := m.shown[r.id()]
+		if s == nil {
+			continue
+		}
+		moving = ease(&s.y, float64(i), dt, rowEase, 0.01) || moving
+		t := r.target()
+		for k := range t {
+			moving = ease(&s.v[k], t[k], dt, valueEase, near(t[k], k)) || moving
+		}
+	}
+	moving = ease(&m.topY, float64(m.top), dt, rowEase, 0.01) || moving
+	if m.snap != nil {
+		moving = ease(&m.host[0], m.snap.cpu, dt, valueEase, 0.001) || moving
+		moving = ease(&m.host[1], float64(m.snap.memUsed), dt, valueEase, 1<<20) || moving
+	}
+	return moving
+}
+
+// place gives each new row its start: a process unfolds from its agent's row,
+// and other rows start where they belong. Rows that are gone are forgotten.
+func (m *model) place() {
+	seen := map[string]bool{}
+	for i, r := range m.rows {
+		id := r.id()
+		seen[id] = true
+		if m.shown[id] != nil {
+			continue
+		}
+		y := float64(i)
+		if parent := m.shown[r.a.key]; r.p != nil && parent != nil {
+			y = parent.y
+		}
+		m.shown[id] = &shown{y: y, v: r.target()}
+	}
+	for id := range m.shown {
+		if !seen[id] {
+			delete(m.shown, id)
+		}
+	}
 }
 
 func (m *model) key(msg tea.KeyMsg) tea.Cmd {
@@ -121,7 +263,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "s":
 		m.sortBy = (m.sortBy + 1) % len(sorts)
-		m.sortAgents()
+		m.reorder(true)
 		m.flatten()
 		m.restore()
 	case "?":
@@ -137,8 +279,8 @@ func (m *model) mouse(msg tea.MouseMsg) {
 	case msg.Button == tea.MouseButtonWheelUp:
 		m.moveTo(m.cursor - 3)
 	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
-		i := m.top + msg.Y - headerLines
-		if msg.Y < headerLines || i >= len(m.rows) || i >= m.top+m.listHeight() {
+		i := m.rowAt(msg.Y - headerLines)
+		if i < 0 {
 			return
 		}
 		if i == m.cursor && m.rows[i].p == nil {
@@ -148,6 +290,28 @@ func (m *model) mouse(msg tea.MouseMsg) {
 		}
 		m.moveTo(i)
 	}
+}
+
+// line is the list line a row is drawn on now.
+func (m *model) line(r row) (int, bool) {
+	s := m.shown[r.id()]
+	if s == nil {
+		return 0, false
+	}
+	return int(math.Round(s.y - m.topY)), true
+}
+
+// rowAt finds the row drawn on line y of the list.
+func (m *model) rowAt(y int) int {
+	if y < 0 || y >= m.listHeight() {
+		return -1
+	}
+	for i, r := range m.rows {
+		if l, ok := m.line(r); ok && l == y {
+			return i
+		}
+	}
+	return -1
 }
 
 func (m *model) current() (row, bool) {
@@ -175,29 +339,66 @@ func (m *model) reopen(key string) {
 	m.restore()
 }
 
+// metric is the shown value that agents sort by.
 func (m *model) metric(a *agent) float64 {
-	switch m.sortBy {
-	case 1:
-		return float64(a.mem)
-	case 2:
-		return a.in + a.out
-	case 3:
-		return a.read + a.write
+	if s := m.shown[a.key]; s != nil {
+		return s.v[m.sortBy]
 	}
-	return a.cpu
+	return row{a: a}.target()[m.sortBy]
 }
 
-func (m *model) sortAgents() {
+// margin is how far ahead an agent must also be to pass another: 2.5% of a
+// core, 16 MB, or 1 KB a second. Idle agents then keep their places.
+func (m *model) margin() float64 {
+	return []float64{2.5, 16 << 20, 1 << 10, 1 << 10}[m.sortBy]
+}
+
+// reorder sorts the agents. Unless full is set, it starts from the order on
+// screen and moves an agent up only past one it is clearly ahead of.
+func (m *model) reorder(full bool) {
 	if m.snap == nil {
 		return
 	}
-	sort.SliceStable(m.snap.agents, func(i, j int) bool {
-		a, b := m.snap.agents[i], m.snap.agents[j]
-		if x, y := m.metric(a), m.metric(b); x != y {
-			return x > y
+	byKey := map[string]*agent{}
+	for _, a := range m.snap.agents {
+		byKey[a.key] = a
+	}
+	var order []*agent
+	if !full {
+		for _, k := range m.order {
+			if a := byKey[k]; a != nil {
+				order = append(order, a)
+				delete(byKey, k)
+			}
 		}
-		return a.key < b.key
-	})
+	}
+	var added []*agent
+	for _, a := range m.snap.agents {
+		if byKey[a.key] != nil {
+			added = append(added, a)
+		}
+	}
+	sort.SliceStable(added, func(i, j int) bool { return m.metric(added[i]) > m.metric(added[j]) })
+	order = append(order, added...)
+	if !full {
+		for range order {
+			swapped := false
+			for i := 0; i+1 < len(order); i++ {
+				if m.metric(order[i+1]) > m.metric(order[i])*passBy+m.margin() {
+					order[i], order[i+1] = order[i+1], order[i]
+					swapped = true
+				}
+			}
+			if !swapped {
+				break
+			}
+		}
+	}
+	m.order = m.order[:0]
+	for _, a := range order {
+		m.order = append(m.order, a.key)
+	}
+	m.snap.agents = order
 }
 
 func (m *model) flatten() {
@@ -211,6 +412,7 @@ func (m *model) flatten() {
 			m.walk(a, a.root, "", false, true)
 		}
 	}
+	m.place()
 }
 
 func (m *model) walk(a *agent, p *proc, indent string, last, root bool) {
@@ -228,7 +430,7 @@ func (m *model) walk(a *agent, p *proc, indent string, last, root bool) {
 	}
 }
 
-// restore keeps the cursor on the same agent or process after a new sample.
+// restore keeps the cursor on the same agent or process after the rows change.
 func (m *model) restore() {
 	agentRow := -1
 	for i, r := range m.rows {

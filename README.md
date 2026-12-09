@@ -93,7 +93,7 @@ The tree shows git status. It follows the file that nvim shows, and it updates w
 
 `l` shows an agent's processes as a tree, and `h` hides them. The panel at the bottom shows the agent's CPU and memory over the last few minutes. `s` sorts by CPU, memory, network or disk. `?` shows every key.
 
-The monitor reads the numbers once a second and uses less than 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
+The monitor reads the processes twice a second. Between readings, the numbers move smoothly to their new values, and an agent passes another only when it is clearly ahead, so rows slide into place instead of jumping. It uses less than 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
 
 ## Options
 
@@ -113,6 +113,8 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 ## How it works
 
 The review uses the protocol of Claude Code's VS Code and JetBrains plugins: MCP over a WebSocket on localhost, found through a lock file in `~/.claude/ide`. [claudecode.nvim](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) documents it.
+
+The file tree, the monitor and nvim open at their own width. While rex-stack opens one of them, it turns off the Rex app's Autobalance Splits, and turns it on again a second later. Otherwise the app would even out the panes, and the new pane would grow and shrink back.
 
 Checkpoints live on `refs/rexstack/checkpoints/*`. To remove them from a repository:
 
