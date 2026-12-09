@@ -114,7 +114,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 The review uses the protocol of Claude Code's VS Code and JetBrains plugins: MCP over a WebSocket on localhost, found through a lock file in `~/.claude/ide`. [claudecode.nvim](https://github.com/coder/claudecode.nvim/blob/main/PROTOCOL.md) documents it.
 
-The file tree, the monitor and nvim open at their own width. While rex-stack opens one of them, it turns off the Rex app's Autobalance Splits, and turns it on again a second later. Otherwise the app would even out the panes, and the new pane would grow and shrink back.
+The file tree, the monitor and nvim open at their own width and stay still. While rex-stack opens one of them, it turns off the Rex app's Autobalance Splits and Animation Style, and turns them back on a second later. Otherwise the app would even out the panes, and the snappy animation would grow the pane past its width and spring it back.
 
 Checkpoints live on `refs/rexstack/checkpoints/*`. To remove them from a repository:
 

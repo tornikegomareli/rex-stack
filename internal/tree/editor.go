@@ -372,7 +372,7 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 	var res struct {
 		BlockIDs []string `json:"block_ids"`
 	}
-	resume := rex.PauseBalance()
+	resume := rex.PauseMotion()
 	err := rex.Call(place.Session, "session.new_split", map[string]any{
 		"session_id": place.Session,
 		"anchor_id":  anchor,
@@ -405,37 +405,6 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 		}
 	}
 	return openedMsg{err: errors.New("nvim did not start")}
-}
-
-// OpenSide opens a pane cols wide on one side of the window that holds block,
-// across its whole height, and runs command in it.
-func OpenSide(block, label, side string, cols int, command []string) error {
-	place, layout, err := tiled(block)
-	if err != nil {
-		return err
-	}
-	ratio := 0.5
-	if share := share(place.Session, layout, block, cols); share > 0 {
-		ratio = share
-		if side == "after" {
-			ratio = 1 - share
-		}
-	}
-	resume := rex.PauseBalance()
-	defer resume()
-	return rex.Call(place.Session, "session.new_split", map[string]any{
-		"session_id": place.Session,
-		"anchor_id":  layout.id(),
-		"direction":  "horizontal",
-		"side":       side,
-		"ratio":      ratio,
-		"focus":      true,
-		"layout": map[string]any{"block": map[string]any{
-			"flavor":  rex.Shell,
-			"label":   label,
-			"options": map[string]any{"command": command, "shell": "none"},
-		}},
-	}, nil)
 }
 
 // share is the part of the window's width that cols columns take, measured

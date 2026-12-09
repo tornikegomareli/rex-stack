@@ -144,6 +144,25 @@ if opts.checkpoints ~= false then
   bind("c", "ctrl+alt+shift+z", "rexstack_checkpoints")
 end
 
+-- The part of the window's width that cols columns take, measured from block.
+local function width_share(layout, block, cols)
+  local function find(n)
+    if n.block_id == block then
+      return n
+    end
+    if n.split then
+      return find(n.split.before) or find(n.split.after)
+    end
+  end
+  local node = find(layout)
+  local size = rex.block.call(TERMINAL, "size", { block_id = block })
+  -- Without an owner, no window shows the pane and its size is not real.
+  if not (node and size and size.owner and size.columns > 0 and node.rect[3] > 0) then
+    return 0.5
+  end
+  return math.min(0.5, cols / (size.columns / node.rect[3]))
+end
+
 -- A pane cols wide across the whole height of the window, on one side,
 -- labeled label. The key focuses the pane, and closes it when it has the focus.
 local function side_pane(ctx, label, side, cols, command)
@@ -169,11 +188,19 @@ local function side_pane(ctx, label, side, cols, command)
       elseif pane then
         return rex.session.focus_block{ session_id = ctx.session_id, block_id = pane }
       end
-      local argv = { BIN, "pane", "--block", ctx.block_id, "--label", label, "--side", side, "--cols", tostring(cols), "--" }
-      for _, arg in ipairs(command) do
-        argv[#argv + 1] = arg
-      end
-      return run(argv)
+      -- The pane opens at its width, and the app neither evens out the panes
+      -- nor animates it for the next second.
+      local share = width_share(tiled.layout, ctx.block_id, cols)
+      run{ BIN, "pause" }
+      local root = tiled.layout
+      return rex.session.new_split{
+        anchor_id = root.block_id or root.split.split_id,
+        direction = "horizontal",
+        side = side,
+        ratio = side == "before" and share or 1 - share,
+        focus = true,
+        layout = rex.layout.block{ flavor = SHELL, label = label, options = { command = command, shell = "none" } },
+      }
     end
   end
 end
