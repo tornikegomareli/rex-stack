@@ -424,9 +424,11 @@ func setWidth(self string, cols int) {
 		return
 	}
 	var size struct {
-		Columns int `json:"columns"`
+		Columns int     `json:"columns"`
+		Owner   *string `json:"owner"`
 	}
-	if rex.Call(place.Session, rex.Terminal+".size", map[string]any{"block_id": self}, &size) != nil || size.Columns == 0 {
+	// Without an owner, no window shows the pane and its size is not real.
+	if rex.Call(place.Session, rex.Terminal+".size", map[string]any{"block_id": self}, &size) != nil || size.Columns == 0 || size.Owner == nil {
 		return
 	}
 	window := float64(size.Columns) / tree.Rect[2]
