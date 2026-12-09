@@ -89,11 +89,23 @@ The tree shows git status. It follows the file that nvim shows, and it updates w
 
 ## Agent monitor
 
-`ctrl+alt+shift+m` shows every agent in Rex in a pane on the right, from every session. For each agent, it adds up the CPU, memory, network and disk of every process the agent started, such as its MCP servers and its builds. It also shows the ports those processes listen on.
+`ctrl+alt+shift+m` opens a live dashboard of every agent in Rex, from every session, in a pane on the right. For each agent, it adds up the CPU, memory, power, network and disk of every process the agent started, such as its MCP servers, builds and dev servers, and shows the ports they listen on. Power is in watts, from the energy macOS counts for each process.
 
-`l` shows an agent's processes as a tree, and `h` hides them. The panel at the bottom shows the agent's CPU and memory over the last few minutes. `s` sorts by CPU, memory, network or disk. `?` shows every key.
+The top panel shows the whole machine: CPU over the last minute, each core, and memory split as Activity Monitor splits it, with memory pressure and swap.
 
-The monitor reads the agents' processes 10 times a second, and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. With nettop and the Rex server, it uses about 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
+| | Keys |
+| --- | --- |
+| Show or hide an agent's processes | `enter` `l` `h` |
+| Agents, or every process the agents started | `tab` `1` `2` |
+| End a process and everything under it | `x` |
+| On an agent: stop everything it started, and keep the agent | `x` |
+| Force: SIGKILL at once | `X` |
+| Filter by name, folder or pid | `/` |
+| Sort by CPU, memory, power, network or disk | `s` |
+
+`x` asks first and sends SIGTERM, so the process can clean up. If it still runs after 3 seconds, the monitor says so, and `X` forces it. Before each signal, the monitor checks that the pid still names the same process, so a pid that a new process took is never ended.
+
+The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It draws in your Rex theme's colors.
 
 ## Options
 

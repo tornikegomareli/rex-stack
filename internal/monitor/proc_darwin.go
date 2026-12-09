@@ -8,33 +8,51 @@ package monitor
 
 static mach_port_t host;
 
-static int usage(int pid, uint64_t *cpu, uint64_t *mem, uint64_t *rd, uint64_t *wr) {
-	struct rusage_info_v4 ri;
-	if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) return -1;
+static int usage(int pid, uint64_t *cpu, uint64_t *mem, uint64_t *rd, uint64_t *wr, uint64_t *nj) {
+	struct rusage_info_v6 ri;
+	if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&ri) != 0) return -1;
 	*cpu = ri.ri_user_time + ri.ri_system_time;
 	*mem = ri.ri_phys_footprint;
 	*rd = ri.ri_diskio_bytesread;
 	*wr = ri.ri_diskio_byteswritten;
+	*nj = ri.ri_energy_nj;
 	return 0;
 }
 
-static int host_cpu(uint64_t *busy, uint64_t *total) {
+static int threads(int pid) {
+	struct proc_taskinfo ti;
+	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, sizeof ti) != sizeof ti) return -1;
+	return ti.pti_threadnum;
+}
+
+static int exe_path(int pid, char *buf, int n) { return proc_pidpath(pid, buf, n); }
+
+// Each core's busy and total ticks; returns the number of cores.
+static int cores(uint64_t *busy, uint64_t *total, int most) {
 	if (!host) host = mach_host_self();
-	host_cpu_load_info_data_t info;
-	mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-	if (host_statistics(host, HOST_CPU_LOAD_INFO, (host_info_t)&info, &count) != KERN_SUCCESS) return -1;
-	*busy = (uint64_t)info.cpu_ticks[CPU_STATE_USER] + info.cpu_ticks[CPU_STATE_SYSTEM] + info.cpu_ticks[CPU_STATE_NICE];
-	*total = *busy + info.cpu_ticks[CPU_STATE_IDLE];
-	return 0;
+	natural_t n;
+	processor_info_array_t a;
+	mach_msg_type_number_t count;
+	if (host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &n, &a, &count) != KERN_SUCCESS) return -1;
+	for (natural_t k = 0; k < n && k < (natural_t)most; k++) {
+		unsigned int *t = (unsigned int *)&a[k * CPU_STATE_MAX];
+		busy[k] = (uint64_t)t[CPU_STATE_USER] + t[CPU_STATE_SYSTEM] + t[CPU_STATE_NICE];
+		total[k] = busy[k] + t[CPU_STATE_IDLE];
+	}
+	vm_deallocate(mach_task_self(), (vm_address_t)a, count * sizeof(integer_t));
+	return n;
 }
 
-// Memory used, as Activity Monitor counts it: app memory, wired and compressed.
-static int host_mem(uint64_t *used) {
+// Memory as Activity Monitor splits it.
+static int mem_parts(uint64_t *app, uint64_t *wired, uint64_t *compressed, uint64_t *cached) {
 	if (!host) host = mach_host_self();
 	vm_statistics64_data_t vm;
 	mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
 	if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count) != KERN_SUCCESS) return -1;
-	*used = ((uint64_t)vm.internal_page_count - vm.purgeable_count + vm.wire_count + vm.compressor_page_count) * vm_kernel_page_size;
+	*app = ((uint64_t)vm.internal_page_count - vm.purgeable_count) * vm_kernel_page_size;
+	*wired = (uint64_t)vm.wire_count * vm_kernel_page_size;
+	*compressed = (uint64_t)vm.compressor_page_count * vm_kernel_page_size;
+	*cached = ((uint64_t)vm.external_page_count + vm.purgeable_count) * vm_kernel_page_size;
 	return 0;
 }
 
@@ -51,6 +69,7 @@ import (
 	"encoding/binary"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -64,27 +83,61 @@ type usage struct {
 	cpu         float64 // nanoseconds
 	mem         uint64  // bytes of physical footprint
 	read, write uint64  // bytes
+	energy      uint64  // nanojoules
 }
 
 func readUsage(pid int) (usage, bool) {
-	var cpu, mem, rd, wr C.uint64_t
-	if C.usage(C.int(pid), &cpu, &mem, &rd, &wr) != 0 {
+	var cpu, mem, rd, wr, nj C.uint64_t
+	if C.usage(C.int(pid), &cpu, &mem, &rd, &wr, &nj) != 0 {
 		return usage{}, false
 	}
-	return usage{cpu: float64(cpu) * tickNs, mem: uint64(mem), read: uint64(rd), write: uint64(wr)}, true
+	return usage{cpu: float64(cpu) * tickNs, mem: uint64(mem), read: uint64(rd), write: uint64(wr), energy: uint64(nj)}, true
 }
 
-func hostCPU() (busy, total uint64) {
-	var b, t C.uint64_t
-	C.host_cpu(&b, &t)
-	return uint64(b), uint64(t)
+func threadCount(pid int) int { return int(C.threads(C.int(pid))) }
+
+func exePath(pid int) string {
+	buf := make([]byte, 4096)
+	n := C.exe_path(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
+	if n <= 0 {
+		return ""
+	}
+	return string(buf[:n])
 }
 
-func hostMemory() (used, total uint64) {
-	var u C.uint64_t
-	C.host_mem(&u)
-	total, _ = unix.SysctlUint64("hw.memsize")
-	return uint64(u), total
+// coreTicks reads each core's busy and total ticks.
+func coreTicks() (busy, total []uint64) {
+	const most = 128
+	b, t := make([]C.uint64_t, most), make([]C.uint64_t, most)
+	n := int(C.cores(&b[0], &t[0], most))
+	for i := 0; i < n && i < most; i++ {
+		busy, total = append(busy, uint64(b[i])), append(total, uint64(t[i]))
+	}
+	return busy, total
+}
+
+// memory is the machine's memory, split as Activity Monitor splits it.
+type memory struct {
+	app, wired, compressed, cached, total uint64
+	swap                                  uint64
+	pressure                              int // 1 normal, 2 warning, 4 critical
+}
+
+func (m memory) used() uint64 { return m.app + m.wired + m.compressed }
+
+func readMemory() memory {
+	var app, wired, comp, cached C.uint64_t
+	C.mem_parts(&app, &wired, &comp, &cached)
+	m := memory{app: uint64(app), wired: uint64(wired), compressed: uint64(comp), cached: uint64(cached)}
+	m.total, _ = unix.SysctlUint64("hw.memsize")
+	if p, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level"); err == nil {
+		m.pressure = int(p)
+	}
+	// struct xsw_usage: total, available, used.
+	if raw, err := unix.SysctlRaw("vm.swapusage"); err == nil && len(raw) >= 24 {
+		m.swap = binary.LittleEndian.Uint64(raw[16:24])
+	}
+	return m
 }
 
 // ident names a process. A pid with another start time is another process.

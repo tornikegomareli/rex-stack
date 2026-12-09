@@ -3,23 +3,21 @@ package monitor
 import (
 	"fmt"
 	"testing"
-
-	"github.com/tornikegomareli/rex-stack/internal/diffview"
 )
 
 func BenchmarkView(b *testing.B) {
 	var agents []*agent
 	for i := range 22 {
-		root := &proc{pid: i * 100, name: "claude"}
+		a := agentWith(fmt.Sprint(i), float64(i))
 		for k := range 8 {
-			root.kids = append(root.kids, &proc{pid: i*100 + k + 1, name: fmt.Sprintf("node mcp%d.js", k), cpu: 1.5, mem: 40 << 20})
+			a.root.kids = append(a.root.kids, &proc{pid: 1000 + i*100 + k, start: 1, name: fmt.Sprintf("node mcp%d.js", k), parent: a.root, cpu: 1.5, mem: 40 << 20})
 		}
-		agents = append(agents, &agent{key: fmt.Sprint(i), app: "claude", folder: "project", state: "working", root: root,
-			cpu: float64(i), mem: 500 << 20, cpuHist: make([]float64, 600), memHist: make([]float64, 600)})
+		agents = append(agents, a)
 	}
-	m := &model{th: diffview.Theme{}, open: map[string]bool{"0": true}, shown: map[string]*shown{}, w: 64, h: 46,
-		snap: &snapshot{agents: agents, cpuHist: make([]float64, 600), memTotal: 36 << 30, cores: 14}}
-	m.flatten()
+	m := newModel(palette{bg: rgb{16, 20, 30}, fg: rgb{220, 220, 220}}, Options{})
+	m.w, m.h = 72, 50
+	m.open["0"] = true
+	m.take(&snapshot{agents: agents, cores: make([]float64, 14), mem: memory{total: 36 << 30}})
 	b.ResetTimer()
 	for b.Loop() {
 		m.step(frame)

@@ -2,9 +2,13 @@ package monitor
 
 import (
 	"encoding/binary"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // procargs builds a kern.procargs2 reply: argc, the executable's path, NUL
@@ -84,18 +88,6 @@ func TestFindAgents(t *testing.T) {
 	}
 }
 
-func TestBars(t *testing.T) {
-	// One row: nothing, half, the top, and a small value that still shows.
-	if got := bars([]float64{0, 5, 10, 0.1}, 10, 4, 1)[0]; got != " ▄█▁" {
-		t.Errorf("one row: %q", got)
-	}
-	// Two rows: half the top fills the bottom row only.
-	rows := bars([]float64{5, 10}, 10, 3, 2)
-	if rows[0] != "  █" || rows[1] != " ██" {
-		t.Errorf("two rows: %q", rows)
-	}
-}
-
 func TestSize(t *testing.T) {
 	cases := map[float64]string{0: "0", 820: "820", 4096: "4.0K", 12 * 1024: "12K", 1.2 * 1024 * 1024: "1.2M", 3 << 30: "3.0G"}
 	for in, want := range cases {
@@ -105,12 +97,55 @@ func TestSize(t *testing.T) {
 	}
 }
 
+func TestMix(t *testing.T) {
+	a, b := hex("#59ca98"), hex("#dd6866")
+	if a.mix(b, 0) != a || a.mix(b, 1) != b {
+		t.Error("the ends of a mix are its colors")
+	}
+	if hex("#102030") != (rgb{16, 32, 48}) {
+		t.Error("hex")
+	}
+	// OKLab keeps the middle of green and red bright, where sRGB turns muddy.
+	mid := a.mix(b, 0.5)
+	if int(mid.r)+int(mid.g)+int(mid.b) < 300 {
+		t.Errorf("the middle is dark: %v", mid)
+	}
+}
+
+func TestCanvas(t *testing.T) {
+	c := newCanvas(10, 2, rgb{})
+	red := fg(rgb{255, 0, 0})
+	if n := c.text(0, 0, "abcdefghijkl", red); n != 10 || c.at(9, 0).ch != '…' {
+		t.Errorf("text is cut with an ellipsis: %d %q", n, c.at(9, 0).ch)
+	}
+	c.text(0, 1, "ab", red)
+	out := c.render()
+	if strings.Count(out, "38;2;255;0;0") != 2 {
+		t.Errorf("one color code a run: %q", out)
+	}
+	c.fill(0, 1, 10, 1, rgb{1, 2, 3})
+	c.text(0, 1, "x", red)
+	if !c.at(0, 1).st.hasBg {
+		t.Error("text on a filled area keeps the fill")
+	}
+}
+
+// agentWith builds an agent whose process tree is claude › zsh › xcodebuild,
+// with node beside zsh.
+func agentWith(key string, cpu float64) *agent {
+	root := &proc{pid: 10, start: 1, name: "claude"}
+	zsh := &proc{pid: 11, start: 1, name: "zsh", parent: root}
+	xc := &proc{pid: 12, start: 1, name: "xcodebuild", parent: zsh, cpu: cpu}
+	node := &proc{pid: 13, start: 1, name: "node", parent: root}
+	zsh.kids, root.kids = []*proc{xc}, []*proc{zsh, node}
+	return &agent{key: key, app: "claude", folder: key, root: root, cpu: cpu}
+}
+
 func TestRows(t *testing.T) {
-	c := &proc{pid: 4, name: "swift-frontend"}
-	root := &proc{pid: 1, name: "claude", kids: []*proc{{pid: 2, name: "xcodebuild", kids: []*proc{c}}, {pid: 3, name: "node"}}}
-	a := &agent{key: "a", root: root}
-	m := &model{open: map[string]bool{"a": true}, shown: map[string]*shown{}, snap: &snapshot{agents: []*agent{a, {key: "b", root: &proc{pid: 9}}}}, h: 40}
-	m.flatten()
+	m := newModel(palette{}, Options{})
+	m.h = 50
+	m.open["a"] = true
+	m.take(&snapshot{agents: []*agent{agentWith("a", 50), agentWith("b", 1)}})
 	var got []string
 	for _, r := range m.rows {
 		if r.p == nil {
@@ -119,104 +154,131 @@ func TestRows(t *testing.T) {
 			got = append(got, r.prefix+r.p.name)
 		}
 	}
-	want := []string{"agent a", "claude", "├ xcodebuild", "│ └ swift-frontend", "└ node", "agent b"}
+	want := []string{"agent a", "claude", "├ zsh", "│ └ xcodebuild", "└ node", "agent b"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	// The cursor stays on swift-frontend when the rows change.
-	m.moveTo(3)
-	a.root.kids[0], a.root.kids[1] = a.root.kids[1], a.root.kids[0]
-	m.flatten()
-	m.restore()
-	if r, _ := m.current(); r.p != c {
-		t.Errorf("cursor moved to %+v", r.p)
+	// A process unfolds from its agent's line.
+	if y := m.shown[m.rowKey(m.rows[3])].y; y != 0 {
+		t.Errorf("xcodebuild starts on its agent's line, got %v", y)
 	}
-}
-
-func keys(m *model) string {
-	return strings.Join(m.order, " ")
-}
-
-func TestReorderWaitsForAClearLead(t *testing.T) {
-	agents := map[string]*agent{}
-	for _, k := range []string{"a", "b", "c"} {
-		agents[k] = &agent{key: k, root: &proc{}}
-	}
-	m := &model{open: map[string]bool{}, shown: map[string]*shown{}}
-	// The order follows the numbers on screen, so the numbers settle first,
-	// as frames do between samples.
-	sample := func(a, b, c float64) {
-		agents["a"].cpu, agents["b"].cpu, agents["c"].cpu = a, b, c
-		for _, ag := range agents {
-			if s := m.shown[ag.key]; s != nil {
-				s.v = row{a: ag}.target()
-			}
-		}
-		m.snap = &snapshot{agents: []*agent{agents["a"], agents["b"], agents["c"]}}
-		m.reorder(false)
-		m.flatten()
-	}
-	sample(10, 50, 30)
-	if keys(m) != "b c a" {
-		t.Fatalf("first sample: %s", keys(m))
-	}
-	sample(10, 30, 32) // c is a little ahead of b: no swap
-	if keys(m) != "b c a" {
-		t.Errorf("small lead: %s", keys(m))
-	}
-	sample(60, 30, 32) // a is far ahead of both: it moves to the top
-	if keys(m) != "a b c" {
-		t.Errorf("clear lead: %s", keys(m))
-	}
-	m.sortBy = 1 // memory, all equal: a full sort keeps the given order
-	m.reorder(true)
-	if keys(m) != "a b c" {
-		t.Errorf("full sort: %s", keys(m))
-	}
-}
-
-func TestEase(t *testing.T) {
-	v := 0.0
-	if !ease(&v, 100, 100*time.Millisecond, 300*time.Millisecond, 0.02) || v < 20 || v > 35 {
-		t.Errorf("after one step: %v", v)
-	}
-	for range 100 {
-		ease(&v, 100, frame, 300*time.Millisecond, 0.02)
-	}
-	if v != 100 {
-		t.Errorf("did not settle: %v", v)
-	}
-}
-
-func TestProcessesUnfoldFromTheirAgent(t *testing.T) {
-	a := &agent{key: "a", root: &proc{pid: 1, kids: []*proc{{pid: 2}}}}
-	b := &agent{key: "b", root: &proc{pid: 3}}
-	m := &model{open: map[string]bool{}, shown: map[string]*shown{}, snap: &snapshot{agents: []*agent{a, b}}}
-	m.flatten()
-	m.open["a"] = true
-	m.flatten()
-	if y := m.shown["a/2"].y; y != 0 {
-		t.Errorf("a new process starts at its agent's line, got %v", y)
-	}
-	if y := m.shown["b"].y; y != 1 {
-		t.Errorf("b starts where it was, got %v", y)
-	}
-	for range 60 {
+	for range 40 {
 		m.step(frame)
 	}
-	if m.shown["a/2"].y != 2 || m.shown["b"].y != 3 {
-		t.Errorf("rows did not reach their lines: %v %v", m.shown["a/2"].y, m.shown["b"].y)
+	if y := m.shown[m.rowKey(m.rows[3])].y; y != 3 {
+		t.Errorf("xcodebuild reaches its line, got %v", y)
 	}
 }
 
-func TestColor(t *testing.T) {
-	cases := map[[2]string]string{
-		{"3", "fg"}: "33", {"3", "bg"}: "43", {"8", "fg"}: "90", {"12", "bg"}: "104",
-		{"208", "fg"}: "38;5;208", {"#102030", "bg"}: "48;2;16;32;48",
+func TestOrderWaitsForAClearLead(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	m.h = 50
+	a, b, c := agentWith("a", 10), agentWith("b", 50), agentWith("c", 30)
+	sample := func(x, y, z float64) {
+		a.cpu, b.cpu, c.cpu = x, y, z
+		for _, ag := range []*agent{a, b, c} {
+			if s := m.shown["a"+ag.key]; s != nil {
+				s.v = agentMetrics(ag) // as if the numbers had settled
+			}
+		}
+		m.take(&snapshot{agents: []*agent{a, b, c}})
 	}
-	for in, want := range cases {
-		if got := color(in[0], in[1] == "bg"); got != want {
-			t.Errorf("color(%s, %s) = %q, want %q", in[0], in[1], got, want)
+	order := func() string { return strings.Join(m.orders[agentsView], " ") }
+	sample(10, 50, 30)
+	if order() != "b c a" {
+		t.Fatalf("first: %s", order())
+	}
+	sample(10, 30, 32)
+	if order() != "b c a" {
+		t.Errorf("a small lead keeps the order: %s", order())
+	}
+	sample(60, 30, 32)
+	if order() != "a b c" {
+		t.Errorf("a clear lead moves to the top: %s", order())
+	}
+}
+
+func TestViewsKeepTheSelection(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	m.h = 50
+	m.open["a"] = true
+	m.take(&snapshot{agents: []*agent{agentWith("a", 50)}})
+	m.moveTo(3) // xcodebuild
+	m.switchTo(procsView)
+	if r, _ := m.current(); r.p == nil || r.p.name != "xcodebuild" {
+		t.Errorf("the processes view selects xcodebuild, got %+v", r.p)
+	}
+	m.switchTo(agentsView)
+	if r, _ := m.current(); r.p == nil || r.p.name != "xcodebuild" {
+		t.Errorf("back in agents, xcodebuild stays selected, got %+v", r.p)
+	}
+}
+
+func TestKillOnAnAgentKeepsTheAgent(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	m.h = 50
+	m.take(&snapshot{agents: []*agent{agentWith("a", 50)}})
+	m.moveTo(0)
+	m.askKill(syscall.SIGTERM)
+	if m.ask == nil || len(m.ask.targets) != 2 || m.ask.count != 3 {
+		t.Fatalf("the agent's two children and xcodebuild: %+v", m.ask)
+	}
+	for _, p := range m.ask.targets {
+		if p.name == "claude" {
+			t.Error("the agent itself is not a target")
+		}
+	}
+}
+
+func TestSignalTree(t *testing.T) {
+	// A shell with two children, as an agent's tool would start.
+	cmd := exec.Command("/bin/sh", "-c", "sleep 30 & sleep 30 & wait")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	time.Sleep(200 * time.Millisecond)
+	entries, err := table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPid := map[int]entry{}
+	for _, e := range entries {
+		byPid[e.id.pid] = e
+	}
+	node := func(pid int) *proc { e := byPid[pid]; return &proc{pid: pid, start: e.id.start, ppid: e.ppid} }
+	root := node(cmd.Process.Pid)
+	for _, e := range entries {
+		if e.ppid == root.pid {
+			root.kids = append(root.kids, node(e.id.pid))
+		}
+	}
+	if len(root.kids) != 2 {
+		t.Fatalf("want two sleeps, got %d", len(root.kids))
+	}
+	// A pid whose start time does not match is another process: refused.
+	if sent, refused := signalTree(&proc{pid: root.pid, start: 1}, syscall.SIGTERM); sent != 0 || refused != 1 {
+		t.Errorf("a stale pid: sent %d refused %d", sent, refused)
+	}
+	if sent, refused := signalTree(&proc{pid: 1}, syscall.SIGTERM); sent != 0 || refused != 1 {
+		t.Errorf("launchd: sent %d refused %d", sent, refused)
+	}
+	if sent, refused := signalTree(root, syscall.SIGTERM); sent != 3 || refused != 0 {
+		t.Errorf("the tree: sent %d refused %d", sent, refused)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("the shell did not end")
+	}
+	time.Sleep(100 * time.Millisecond)
+	for _, k := range root.kids {
+		if syscall.Kill(k.pid, 0) == nil {
+			if e, err := unix.SysctlKinfoProc("kern.proc.pid", k.pid); err == nil && e.Proc.P_stat != 5 { // 5: zombie
+				t.Errorf("sleep %d still runs", k.pid)
+			}
 		}
 	}
 }

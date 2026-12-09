@@ -226,11 +226,11 @@ if opts.monitor ~= false then
   rex.action{
     name = "rexstack_monitor",
     title = "Monitor: Toggle Agent Resources",
-    description = "Show the CPU, memory, disk, network and ports of each agent and the processes it starts.",
+    description = "Show the CPU, memory, power, network, disk and ports of each agent and the processes it starts, and end them.",
     category = "rex-stack",
-    keywords = "monitor resources cpu memory ram disk network ports processes agent usage top btop",
+    keywords = "monitor resources cpu memory ram power energy watts disk network ports processes kill agent usage top btop",
     run = function(ctx)
-      return side_pane(ctx, "monitor", "after", 64, { BIN, "monitor", "--pane", ctx.block_id })
+      return side_pane(ctx, "monitor", "after", 72, { BIN, "monitor", "--pane", ctx.block_id })
     end,
   }
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")
