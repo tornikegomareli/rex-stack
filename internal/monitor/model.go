@@ -24,10 +24,9 @@ const (
 	width = 64 // columns the monitor's pane takes
 
 	// Shown numbers and rows move toward their new values, so they change
-	// smoothly between samples. Each closes 63% of the gap in this time.
-	valueEase = 300 * time.Millisecond
-	rowEase   = 90 * time.Millisecond
-	frame     = time.Second / 30
+	// smoothly between readings. Each closes 63% of the gap in this time.
+	rowEase = 90 * time.Millisecond
+	frame   = time.Second / 20
 
 	// An agent passes the one above it only when it is this much ahead, so
 	// rows don't trade places at every sample.
@@ -64,6 +63,10 @@ func (r row) target() metrics {
 	p := r.p
 	return metrics{p.cpu, float64(p.mem), p.in + p.out, p.read + p.write}
 }
+
+// valueEase is the easing time of each number. Readings come 10 times a
+// second, but network rates only once a second, so they glide for longer.
+var valueEase = metrics{150, 150, 600, 150}
 
 // shown is where a row is drawn and the numbers it shows now.
 type shown struct {
@@ -197,13 +200,13 @@ func (m *model) step(dt time.Duration) bool {
 		moving = ease(&s.y, float64(i), dt, rowEase, 0.01) || moving
 		t := r.target()
 		for k := range t {
-			moving = ease(&s.v[k], t[k], dt, valueEase, near(t[k], k)) || moving
+			moving = ease(&s.v[k], t[k], dt, time.Duration(valueEase[k])*time.Millisecond, near(t[k], k)) || moving
 		}
 	}
 	moving = ease(&m.topY, float64(m.top), dt, rowEase, 0.01) || moving
 	if m.snap != nil {
-		moving = ease(&m.host[0], m.snap.cpu, dt, valueEase, 0.001) || moving
-		moving = ease(&m.host[1], float64(m.snap.memUsed), dt, valueEase, 1<<20) || moving
+		moving = ease(&m.host[0], m.snap.cpu, dt, 150*time.Millisecond, 0.001) || moving
+		moving = ease(&m.host[1], float64(m.snap.memUsed), dt, 150*time.Millisecond, 1<<20) || moving
 	}
 	return moving
 }

@@ -93,7 +93,7 @@ The tree shows git status. It follows the file that nvim shows, and it updates w
 
 `l` shows an agent's processes as a tree, and `h` hides them. The panel at the bottom shows the agent's CPU and memory over the last few minutes. `s` sorts by CPU, memory, network or disk. `?` shows every key.
 
-The monitor reads the processes twice a second. Between readings, the numbers move smoothly to their new values, and an agent passes another only when it is clearly ahead, so rows slide into place instead of jumping. It uses less than 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
+The monitor reads the agents' processes 10 times a second, and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. With nettop and the Rex server, it uses about 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
 
 ## Options
 

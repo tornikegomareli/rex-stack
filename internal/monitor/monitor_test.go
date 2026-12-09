@@ -84,19 +84,15 @@ func TestFindAgents(t *testing.T) {
 	}
 }
 
-func TestBraille(t *testing.T) {
-	// One column of two samples, one row high: nothing, then the top.
-	if got := braille([]float64{0, 10}, 10, 1, 1)[0]; got != string(rune(0x2800|0x08|0x10|0x20|0x80)) {
-		t.Errorf("got %U", []rune(got))
+func TestBars(t *testing.T) {
+	// One row: nothing, half, the top, and a small value that still shows.
+	if got := bars([]float64{0, 5, 10, 0.1}, 10, 4, 1)[0]; got != " ▄█▁" {
+		t.Errorf("one row: %q", got)
 	}
 	// Two rows: half the top fills the bottom row only.
-	rows := braille([]float64{5, 5}, 10, 1, 2)
-	if rows[0] != "⠀" || rows[1] != "⣿" {
-		t.Errorf("got %q", rows)
-	}
-	// A small value still shows one dot, and missing samples show none.
-	if got := braille([]float64{0.1}, 100, 2, 1)[0]; got != "⠀⢀" {
-		t.Errorf("got %q", got)
+	rows := bars([]float64{5, 10}, 10, 3, 2)
+	if rows[0] != "  █" || rows[1] != " ██" {
+		t.Errorf("two rows: %q", rows)
 	}
 }
 

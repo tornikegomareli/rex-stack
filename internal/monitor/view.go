@@ -260,45 +260,32 @@ func (m *model) spark(p *pen, vals []float64, top float64, w int) {
 	}
 }
 
-// braille draws an area graph h rows high and w columns wide. Each column
-// holds two samples, the newest at the right. Rows are listed top first.
-func braille(vals []float64, top float64, w, h int) []string {
-	n := 2 * w
-	if len(vals) > n {
-		vals = vals[len(vals)-n:]
+// bars draws a graph of solid bars, h rows high and w columns wide, one value
+// a column, the newest at the right. Rows are listed top first.
+func bars(vals []float64, top float64, w, h int) []string {
+	blocks := []rune(" ▁▂▃▄▅▆▇█")
+	if len(vals) > w {
+		vals = vals[len(vals)-w:]
 	}
-	levels := make([]int, n)
-	for i := range levels {
-		levels[i] = -1 // no sample yet
+	rows := make([][]rune, h)
+	for r := range rows {
+		rows[r] = []rune(strings.Repeat(" ", w))
 	}
 	for i, v := range vals {
-		l := int(math.Round(v / top * float64(4*h)))
+		level := int(math.Round(v / top * float64(8*h)))
 		if v > 0 {
-			l = max(l, 1)
+			level = max(level, 1)
 		}
-		levels[n-len(vals)+i] = min(l, 4*h)
-	}
-	left := [4]rune{0x01, 0x02, 0x04, 0x40}
-	right := [4]rune{0x08, 0x10, 0x20, 0x80}
-	rows := make([]string, h)
-	for r := range h {
-		var b strings.Builder
-		for c := range w {
-			bits := rune(0)
-			for k := range 4 {
-				height := (h-1-r)*4 + (4 - k)
-				if levels[2*c] >= height {
-					bits |= left[k]
-				}
-				if levels[2*c+1] >= height {
-					bits |= right[k]
-				}
-			}
-			b.WriteRune(0x2800 + bits)
+		for r := range h {
+			n := min(8, max(0, level-(h-1-r)*8))
+			rows[r][w-len(vals)+i] = blocks[n]
 		}
-		rows[r] = b.String()
 	}
-	return rows
+	out := make([]string, h)
+	for r := range rows {
+		out[r] = string(rows[r])
+	}
+	return out
 }
 
 func (m *model) detail() []string {
@@ -342,7 +329,7 @@ func (m *model) detail() []string {
 		v = s.v
 	}
 	values := []string{fmt.Sprintf("%.1f%%", v[0]), "peak " + fmt.Sprintf("%.0f%%", peak), ""}
-	for i, row := range braille(a.cpuHist, top, gw, 3) {
+	for i, row := range bars(a.cpuHist, top, gw, 3) {
 		lines = append(lines, label("CPU", i == 0)+lipgloss.NewStyle().Foreground(cpuColors[i]).Render(row)+dim.Render(fmt.Sprintf(" %10s", values[i])))
 	}
 	memTop := 1.0
@@ -350,7 +337,7 @@ func (m *model) detail() []string {
 		memTop = max(memTop, v*1.1)
 	}
 	values = []string{size(v[1]), ""}
-	for i, row := range braille(a.memHist, memTop, gw, 2) {
+	for i, row := range bars(a.memHist, memTop, gw, 2) {
 		lines = append(lines, label("MEM", i == 0)+lipgloss.NewStyle().Foreground(magenta).Render(row)+dim.Render(fmt.Sprintf(" %10s", values[i])))
 	}
 	lines = append(lines, " "+dim.Render("NET ")+fmt.Sprintf("↓ %s/s  ↑ %s/s", size(a.in), size(a.out))+

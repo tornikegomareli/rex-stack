@@ -6,9 +6,17 @@ import (
 	"time"
 )
 
+// The monitor reads each agent's processes 10 times a second, and each rate is
+// the average over the last second. So every reading moves the numbers a
+// little, and they flow instead of jumping at each sample. Work that costs more
+// runs less often.
 const (
-	every      = 500 * time.Millisecond // how often to read the processes
-	keep       = 600                    // samples of history: 5 minutes
+	every      = 100 * time.Millisecond // how often to read the agents' processes
+	window     = time.Second            // rates are averages over this time
+	pointEvery = 250 * time.Millisecond // how often graphs get a point
+	keep       = 1200                   // graph points: 5 minutes
+	carry      = 256                    // graph points a snapshot carries
+	tableEvery = time.Second            // how often to read the process table
 	netEvery   = time.Second            // how often to run nettop
 	panesEvery = 3 * time.Second        // how often to ask Rex for the panes
 )
@@ -47,25 +55,44 @@ type snapshot struct {
 
 type history struct{ cpu, mem []float64 }
 
+type reading struct {
+	at time.Time
+	u  usage
+}
+
+type ticks struct {
+	at          time.Time
+	busy, total uint64
+}
+
 type sampler struct {
-	prev     map[ident]usage
-	prevNet  map[ident][2]float64 // byte totals at the last nettop run
-	netRates map[ident][2]float64 // bytes per second since the run before
-	netAt    time.Time
-	names    map[ident]string
-	prevAt   time.Time
-	host     [2]uint64
-	cpu      float64 // the last machine reading
-	hostHist []float64
-	hist     map[string]*history
 	panes    []pane
 	panesAt  time.Time
 	panesErr error
+
+	// The process table, read once a second.
+	byPid   map[int]ident
+	kids    map[int][]int
+	refs    []agentRef
+	tableAt time.Time
+
+	readings map[ident][]reading // each process's readings in the last window
+	names    map[ident]string
+	host     []ticks // the machine's tick counts in the last window
+	cpu      float64 // the last machine reading
+
+	netTotals map[ident][2]float64 // byte totals at the last nettop run
+	netRates  map[ident][2]float64 // bytes per second between the last two runs
+	netAt     time.Time
+
+	hist     map[string]*history
+	hostHist []float64
+	pointAt  time.Time
 }
 
 func newSampler() *sampler {
-	return &sampler{prev: map[ident]usage{}, prevNet: map[ident][2]float64{}, netRates: map[ident][2]float64{},
-		names: map[ident]string{}, hist: map[string]*history{}}
+	return &sampler{readings: map[ident][]reading{}, names: map[ident]string{},
+		netTotals: map[ident][2]float64{}, netRates: map[ident][2]float64{}, hist: map[string]*history{}}
 }
 
 func push(h []float64, v float64) []float64 {
@@ -76,106 +103,56 @@ func push(h []float64, v float64) []float64 {
 	return h
 }
 
+// tail copies the newest points, which is all a view can show.
+func tail(h []float64) []float64 {
+	return append([]float64(nil), h[max(0, len(h)-carry):]...)
+}
+
 func (s *sampler) sample() *snapshot {
 	now := time.Now()
+	snap := &snapshot{cores: runtime.NumCPU()}
 	if now.Sub(s.panesAt) >= panesEvery {
 		s.panes, s.panesErr = listPanes()
 		s.panesAt = now
 	}
-	dt := now.Sub(s.prevAt).Seconds()
-	first := s.prevAt.IsZero()
-	s.prevAt = now
+	snap.err = s.panesErr
 
-	snap := &snapshot{cores: runtime.NumCPU(), err: s.panesErr}
-	// The system's tick counts sometimes don't move in half a second. Then the
-	// last reading holds, and the counts are kept for the next sample.
+	// The machine: tick counts over the last second. They sometimes don't move
+	// for a moment, and then the last reading holds.
 	busy, total := hostCPU()
-	snap.cpu = s.cpu
-	if !first && total > s.host[1] {
-		snap.cpu = float64(busy-s.host[0]) / float64(total-s.host[1])
-		s.cpu = snap.cpu
-		s.hostHist = push(s.hostHist, snap.cpu)
-		s.host = [2]uint64{busy, total}
-	} else if first {
-		s.host = [2]uint64{busy, total}
+	s.host = append(s.host, ticks{now, busy, total})
+	for len(s.host) > 2 && now.Sub(s.host[1].at) >= window {
+		s.host = s.host[1:]
 	}
-	snap.cpuHist = append([]float64(nil), s.hostHist...)
+	if first, last := s.host[0], s.host[len(s.host)-1]; last.total > first.total {
+		s.cpu = float64(last.busy-first.busy) / float64(last.total-first.total)
+	}
+	snap.cpu = s.cpu
 	snap.memUsed, snap.memTotal = hostMemory()
 
-	entries, err := table()
-	if err != nil {
-		snap.err = err
-		return snap
-	}
-	byPid := map[int]ident{}
-	kids := map[int][]int{}
-	for _, e := range entries {
-		byPid[e.id.pid] = e.id
-		kids[e.ppid] = append(kids[e.ppid], e.id.pid)
-	}
-	alive := func(pid int) bool { _, ok := byPid[pid]; return ok }
-	children := func(pid int) []int {
-		if pid == 0 {
-			return nil // launchd's parent is 0, and every process is under launchd
+	if now.Sub(s.tableAt) >= tableEvery {
+		if err := s.readTable(); err != nil {
+			snap.err = err
+			return snap
 		}
-		return kids[pid]
+		s.tableAt = now
 	}
-	name := func(pid int) string {
-		id := byPid[pid]
-		n, ok := s.names[id]
-		if !ok {
-			n = procName(pid)
-			s.names[id] = n
-		}
-		return n
-	}
-
-	refs := findAgents(s.panes, alive, children, name)
-	// nettop costs more than the rest, so it runs once a second, and the rates
-	// it gives hold until the next run.
-	var net map[int][2]float64
-	prevNet, netDt := s.prevNet, now.Sub(s.netAt).Seconds()
 	if now.Sub(s.netAt) >= netEvery {
-		net = netTotals()
-		s.netAt = now
-		prevNet = map[ident][2]float64{}
-		s.netRates = map[ident][2]float64{}
-	}
-	prev := map[ident]usage{}
-	var build func(pid int, ports map[int][]int) *proc
-	build = func(pid int, ports map[int][]int) *proc {
-		id := byPid[pid]
-		p := &proc{pid: pid, name: name(pid), ports: ports[pid]}
-		if u, ok := readUsage(pid); ok {
-			prev[id] = u
-			p.mem = u.mem
-			if was, ok := s.prev[id]; ok && dt > 0 {
-				p.cpu = max(0, u.cpu-was.cpu) / (dt * 1e9) * 100
-				p.read = float64(u.read-min(u.read, was.read)) / dt
-				p.write = float64(u.write-min(u.write, was.write)) / dt
-			}
-		}
-		if t, ok := net[pid]; ok {
-			prevNet[id] = t
-			if was, ok := s.prevNet[id]; ok && netDt > 0 {
-				s.netRates[id] = [2]float64{max(0, t[0]-was[0]) / netDt, max(0, t[1]-was[1]) / netDt}
-			}
-		}
-		r := s.netRates[id]
-		p.in, p.out = r[0], r[1]
-		// Children in the order they started, so rows don't trade places.
-		kids := append([]int(nil), children(pid)...)
-		sort.Ints(kids)
-		for _, k := range kids {
-			p.kids = append(p.kids, build(k, ports))
-		}
-		return p
+		s.readNet(now)
 	}
 
-	seen := map[string]bool{}
-	for _, r := range refs {
+	point := now.Sub(s.pointAt) >= pointEvery
+	if point {
+		s.pointAt = now
+		s.hostHist = push(s.hostHist, s.cpu)
+	}
+	snap.cpuHist = tail(s.hostHist)
+
+	seenProc := map[ident]bool{}
+	seenAgent := map[string]bool{}
+	for _, r := range s.refs {
 		a := &agent{key: r.key, app: r.app, folder: r.folder, session: r.session, state: r.state}
-		a.root = build(r.pid, r.ports)
+		a.root = s.build(r.pid, r.ports, now, seenProc)
 		var add func(p *proc)
 		add = func(p *proc) {
 			a.cpu += p.cpu
@@ -196,25 +173,110 @@ func (s *sampler) sample() *snapshot {
 			h = &history{}
 			s.hist[r.key] = h
 		}
-		if !first {
+		if point {
 			h.cpu = push(h.cpu, a.cpu)
 			h.mem = push(h.mem, float64(a.mem))
 		}
-		a.cpuHist = append([]float64(nil), h.cpu...)
-		a.memHist = append([]float64(nil), h.mem...)
-		seen[r.key] = true
+		a.cpuHist, a.memHist = tail(h.cpu), tail(h.mem)
+		seenAgent[r.key] = true
 		snap.agents = append(snap.agents, a)
 	}
 	for k := range s.hist {
-		if !seen[k] {
+		if !seenAgent[k] {
 			delete(s.hist, k)
 		}
 	}
-	s.prev, s.prevNet = prev, prevNet
-	for id := range s.names {
-		if _, ok := prev[id]; !ok && byPid[id.pid] != id {
-			delete(s.names, id)
+	for id := range s.readings {
+		if !seenProc[id] {
+			delete(s.readings, id)
 		}
 	}
 	return snap
+}
+
+// readTable reads the process table and finds each pane's agent.
+func (s *sampler) readTable() error {
+	entries, err := table()
+	if err != nil {
+		return err
+	}
+	s.byPid, s.kids = map[int]ident{}, map[int][]int{}
+	for _, e := range entries {
+		s.byPid[e.id.pid] = e.id
+		s.kids[e.ppid] = append(s.kids[e.ppid], e.id.pid)
+	}
+	// Children in the order they started, so rows don't trade places.
+	for _, k := range s.kids {
+		sort.Ints(k)
+	}
+	for id := range s.names {
+		if s.byPid[id.pid] != id {
+			delete(s.names, id)
+		}
+	}
+	alive := func(pid int) bool { _, ok := s.byPid[pid]; return ok }
+	s.refs = findAgents(s.panes, alive, s.children, s.name)
+	return nil
+}
+
+func (s *sampler) children(pid int) []int {
+	if pid == 0 {
+		return nil // launchd's parent is 0, and every process is under launchd
+	}
+	return s.kids[pid]
+}
+
+func (s *sampler) name(pid int) string {
+	id := s.byPid[pid]
+	n, ok := s.names[id]
+	if !ok {
+		n = procName(pid)
+		s.names[id] = n
+	}
+	return n
+}
+
+// readNet runs nettop. Its rates hold until the next run.
+func (s *sampler) readNet(now time.Time) {
+	dt := now.Sub(s.netAt).Seconds()
+	totals, rates := map[ident][2]float64{}, map[ident][2]float64{}
+	for pid, t := range netTotals() {
+		id, ok := s.byPid[pid]
+		if !ok {
+			continue
+		}
+		totals[id] = t
+		if was, ok := s.netTotals[id]; ok && dt > 0 {
+			rates[id] = [2]float64{max(0, t[0]-was[0]) / dt, max(0, t[1]-was[1]) / dt}
+		}
+	}
+	s.netTotals, s.netRates, s.netAt = totals, rates, now
+}
+
+// build reads a process and the processes under it. Its rates are averages
+// over the last window of readings.
+func (s *sampler) build(pid int, ports map[int][]int, now time.Time, seen map[ident]bool) *proc {
+	id := s.byPid[pid]
+	seen[id] = true
+	p := &proc{pid: pid, name: s.name(pid), ports: ports[pid]}
+	if u, ok := readUsage(pid); ok {
+		rs := append(s.readings[id], reading{now, u})
+		for len(rs) > 2 && now.Sub(rs[1].at) >= window {
+			rs = rs[1:]
+		}
+		s.readings[id] = rs
+		p.mem = u.mem
+		if first := rs[0]; len(rs) > 1 {
+			dt := now.Sub(first.at).Seconds()
+			p.cpu = max(0, u.cpu-first.u.cpu) / (dt * 1e9) * 100
+			p.read = float64(u.read-min(u.read, first.u.read)) / dt
+			p.write = float64(u.write-min(u.write, first.u.write)) / dt
+		}
+	}
+	r := s.netRates[id]
+	p.in, p.out = r[0], r[1]
+	for _, k := range s.children(pid) {
+		p.kids = append(p.kids, s.build(k, ports, now, seen))
+	}
+	return p
 }
