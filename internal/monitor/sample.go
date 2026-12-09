@@ -55,6 +55,7 @@ type sampler struct {
 	names    map[ident]string
 	prevAt   time.Time
 	host     [2]uint64
+	cpu      float64 // the last machine reading
 	hostHist []float64
 	hist     map[string]*history
 	panes    []pane
@@ -86,12 +87,18 @@ func (s *sampler) sample() *snapshot {
 	s.prevAt = now
 
 	snap := &snapshot{cores: runtime.NumCPU(), err: s.panesErr}
+	// The system's tick counts sometimes don't move in half a second. Then the
+	// last reading holds, and the counts are kept for the next sample.
 	busy, total := hostCPU()
+	snap.cpu = s.cpu
 	if !first && total > s.host[1] {
 		snap.cpu = float64(busy-s.host[0]) / float64(total-s.host[1])
+		s.cpu = snap.cpu
 		s.hostHist = push(s.hostHist, snap.cpu)
+		s.host = [2]uint64{busy, total}
+	} else if first {
+		s.host = [2]uint64{busy, total}
 	}
-	s.host = [2]uint64{busy, total}
 	snap.cpuHist = append([]float64(nil), s.hostHist...)
 	snap.memUsed, snap.memTotal = hostMemory()
 
@@ -177,9 +184,7 @@ func (s *sampler) sample() *snapshot {
 			a.write += p.write
 			a.in += p.in
 			a.out += p.out
-			if p.pid != r.pid {
-				a.ports = append(a.ports, p.ports...)
-			}
+			a.ports = append(a.ports, p.ports...)
 			for _, k := range p.kids {
 				add(k)
 			}
