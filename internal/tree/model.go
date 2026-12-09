@@ -91,7 +91,7 @@ func Run(o Options) error {
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.o = opener{self: o.Self, root: dir, send: p.Send}
 	m.watch = newWatcher(p.Send)
-	go holdWidth(o.Self, treeWidth)
+	go HoldWidth(o.Self, treeWidth)
 	m.flatten()
 	m.syncWatch()
 	_, err = p.Run()

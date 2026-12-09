@@ -1,7 +1,7 @@
 id = "tornikegomareli.rex-stack"
 name = "rex-stack"
 version = "0.1.0"
-description = "Claude Code IDE bridge, agent checkpoints, pane snapshots and a file tree for Rex."
+description = "Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree and an agent monitor for Rex."
 homepage = "https://github.com/tornikegomareli/rex-stack"
 license = "MIT"
 rex_api = 24

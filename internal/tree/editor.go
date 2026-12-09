@@ -389,7 +389,7 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 		return openedMsg{err: errors.New("Rex made no pane for nvim")}
 	}
 	block := res.BlockIDs[0]
-	go holdWidth(o.self, keep)
+	go HoldWidth(o.self, keep)
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
 		if pid, name := process(place.Session, block); name == "nvim" {
 			if sock := socket(pid); sock != "" {
@@ -401,10 +401,10 @@ func (o opener) start(place rex.Place, layout *layoutNode, path string) openedMs
 	return openedMsg{err: errors.New("nvim did not start")}
 }
 
-// holdWidth keeps the tree cols wide while a new layout settles. With
+// HoldWidth keeps a pane cols wide while a new layout settles. With
 // Autobalance Splits on, the Rex app shares the width evenly after a pane
 // opens, and this sets it back.
-func holdWidth(self string, cols int) {
+func HoldWidth(self string, cols int) {
 	if self == "" || cols <= 0 {
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/checkpoint"
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
+	"github.com/tornikegomareli/rex-stack/internal/monitor"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
 	"github.com/tornikegomareli/rex-stack/internal/tree"
 )
@@ -22,7 +23,8 @@ const usage = `usage:
   rexstack checkpoint show --dir D [--now] COMMIT
   rexstack checkpoint restore --dir D COMMIT
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
-  rexstack tree [--dir DIR]                  show a file tree that opens files in nvim`
+  rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
+  rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -51,6 +53,13 @@ func main() {
 		dir := fs.String("dir", ".", "the folder to show")
 		fs.Parse(os.Args[2:])
 		if err := tree.Run(tree.Options{Dir: *dir, Self: os.Getenv("REX_BLOCK")}); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "monitor":
+		fs := flag.NewFlagSet("monitor", flag.ExitOnError)
+		pane := fs.String("pane", "", "the pane whose agent starts open")
+		fs.Parse(os.Args[2:])
+		if err := monitor.Run(monitor.Options{Pane: *pane, Self: os.Getenv("REX_BLOCK")}); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	default:

@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, and browse files in a tree. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, and see what each agent uses of the machine. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -12,7 +12,7 @@ Review Claude Code's edits, save a checkpoint after every agent turn, save panes
 rexd install tornikegomareli/rex-stack
 ```
 
-[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go.
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools.
 
 ## Keys
 
@@ -28,8 +28,9 @@ rexd set tornikegomareli.rex-stack leader=ctrl+p
 | Checkpoints | `ctrl+alt+shift+z` | leader `c` |
 | Browse files | `ctrl+alt+shift+e` | leader `e` |
 | Snapshots | `ctrl+alt+shift+s` | leader `i` |
+| Agent monitor | `ctrl+alt+shift+m` | leader `m` |
 
-Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot" or "files".
+Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files" or "monitor".
 
 ## Review Claude Code's edits
 
@@ -86,6 +87,14 @@ The tree shows git status. It follows the file that nvim shows, and it updates w
 
 `?` shows every key. A rename or a move also moves the file's buffer in nvim. The same key focuses the tree, and closes it when it has the focus.
 
+## Agent monitor
+
+`ctrl+alt+shift+m` shows every agent in Rex in a pane on the right, from every session. For each agent, it adds up the CPU, memory, network and disk of every process the agent started, such as its MCP servers and its builds. It also shows the ports those processes listen on.
+
+`l` shows an agent's processes as a tree, and `h` hides them. The panel at the bottom shows the agent's CPU and memory over the last few minutes. `s` sorts by CPU, memory, network or disk. `?` shows every key.
+
+The monitor reads the numbers once a second and uses less than 5% of one core. It finds agents that report to Rex, such as Claude Code, and agents named claude, codex, opencode, gemini, aider, amp, goose, cursor-agent, droid or crush. Processes that macOS starts for an agent, such as the Simulator's, are not the agent's processes, so the monitor doesn't count them.
+
 ## Options
 
 ```sh
@@ -94,7 +103,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ide`, `checkpoints`, `snapshot`, `files` | `true` | Set one to `false` to turn that part off |
+| `ide`, `checkpoints`, `snapshot`, `files`, `monitor` | `true` | Set one to `false` to turn that part off |
 | `leader` | | A key, such as `ctrl+p`, that comes before each part's letter |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |
