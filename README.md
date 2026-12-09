@@ -115,6 +115,20 @@ The title shows the most urgent state at the right: memory pressure, agents that
 
 The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It draws in your Rex theme's colors, and writes only the cells that change, in one synchronized update a frame.
 
+## Resume Claude Code sessions
+
+When Rex stops, such as when the computer restarts, the Claude Code sessions in its panes end. Rex brings the panes back, as plain shells. rex-stack then runs `claude --resume` in each pane that had a session, with that pane's own session, in its folder and logged in to the same account. `claude --continue` can't do this: it picks the newest session in a folder, so two panes in one folder get the same one.
+
+Set it up once:
+
+```sh
+~/.local/share/rexd/plugins/tornikegomareli.rex-stack/bin/rexstack sessions setup
+```
+
+This adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json`, after a copy of the file in `settings.json.rex-stack.bak`, and records the sessions that run now. The hooks record which session each pane runs, and follow `/clear` and `/resume`.
+
+A session you end yourself, with `/exit`, is not resumed, and neither is a pane you closed. A session resumes only after Rex itself restarted, so restarting rexd or updating the plugin starts nothing. Only the account carries over; other flags, such as `--model`, do not.
+
 ## Options
 
 ```sh
@@ -123,7 +137,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ide`, `checkpoints`, `snapshot`, `files`, `monitor` | `true` | Set one to `false` to turn that part off |
+| `ide`, `checkpoints`, `snapshot`, `files`, `monitor`, `resume` | `true` | Set one to `false` to turn that part off |
 | `leader` | | A key, such as `ctrl+p`, that comes before each part's letter |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |

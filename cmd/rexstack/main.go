@@ -12,6 +12,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
 	"github.com/tornikegomareli/rex-stack/internal/monitor"
+	"github.com/tornikegomareli/rex-stack/internal/resume"
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
 	"github.com/tornikegomareli/rex-stack/internal/tree"
@@ -27,7 +28,10 @@ const usage = `usage:
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
   rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
   rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine
-  rexstack pause                             keep the Rex app from moving the next pane for a second`
+  rexstack pause                             keep the Rex app from moving the next pane for a second
+  rexstack sessions setup                    add the hooks that let Claude Code sessions resume after Rex restarts
+  rexstack sessions hook                     record a pane's session (Claude Code runs this)
+  rexstack sessions restore                  resume the sessions that ran when Rex stopped`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -67,6 +71,10 @@ func main() {
 		}
 	case "pause":
 		rex.PauseMotion()()
+	case "sessions":
+		if err := sessionsCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
 	case "resume":
 		// PauseMotion starts this to restore the settings it turned off.
 		rex.Resume(os.Args[2:], time.Second)
@@ -93,6 +101,36 @@ func snapshotCmd(args []string) error {
 		exit(2, usage)
 	}
 	return snapshot.Run(snapshot.Options{Block: *block, Title: *title, Masks: masks, Dir: *out, NoCopy: *noCopy})
+}
+
+func sessionsCmd(args []string) error {
+	if len(args) != 1 {
+		exit(2, usage)
+	}
+	var lines []string
+	var err error
+	switch args[0] {
+	case "setup":
+		bin, e := os.Executable()
+		if e != nil {
+			return e
+		}
+		lines, err = resume.Setup(bin)
+	case "hook":
+		// A failed hook must not stop Claude Code, so it only reports.
+		if err := resume.Hook(os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "rexstack sessions hook:", err)
+		}
+		return nil
+	case "restore":
+		lines, err = resume.Restore()
+	default:
+		exit(2, usage)
+	}
+	for _, l := range lines {
+		fmt.Println(l)
+	}
+	return err
 }
 
 func exit(code int, msg string) {
