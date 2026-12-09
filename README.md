@@ -14,7 +14,22 @@ rexd install tornikegomareli/rex-stack
 
 [rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go.
 
-Each part has a key. Each is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot" or "files".
+## Keys
+
+Each part has a key. With a leader key, as in LazyVim, each key is the leader and then one letter:
+
+```sh
+rexd set tornikegomareli.rex-stack leader=ctrl+p
+```
+
+| Part | Key | With a leader |
+| --- | --- | --- |
+| Review Claude Code's edits | `ctrl+alt+shift+i` | leader `a` |
+| Checkpoints | `ctrl+alt+shift+z` | leader `c` |
+| Browse files | `ctrl+alt+shift+e` | leader `e` |
+| Snapshots | `ctrl+alt+shift+s` | leader `i` |
+
+Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot" or "files".
 
 ## Review Claude Code's edits
 
@@ -80,6 +95,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `ide`, `checkpoints`, `snapshot`, `files` | `true` | Set one to `false` to turn that part off |
+| `leader` | | A key, such as `ctrl+p`, that comes before each part's letter |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |
 | `snapshot_mask` | | More regular expressions to mask, separated by spaces |

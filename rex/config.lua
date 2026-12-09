@@ -20,6 +20,13 @@ local function float(label, command, bounds, focus)
   }
 end
 
+-- Each part has a key. With a leader, as in
+-- `rexd set tornikegomareli.rex-stack leader=ctrl+p`, the key is the leader and
+-- then one letter, like LazyVim's <leader>e.
+local function bind(letter, chord, action)
+  rex.bind(opts.leader and (opts.leader .. ">" .. letter) or chord, action)
+end
+
 local function run(argv)
   local r, err = rex.exec(argv)
   if not r then
@@ -60,7 +67,7 @@ if opts.ide ~= false then
       }
     end,
   }
-  rex.bind("ctrl+alt+shift+i", "rexstack_claude")
+  bind("a", "ctrl+alt+shift+i", "rexstack_claude")
 end
 
 -- Checkpoints: the event script saves one each time an agent ends a turn.
@@ -122,7 +129,7 @@ if opts.checkpoints ~= false then
       end
     end,
   }
-  rex.bind("ctrl+alt+shift+z", "rexstack_checkpoints")
+  bind("c", "ctrl+alt+shift+z", "rexstack_checkpoints")
 end
 
 -- Files: the project's files in a pane on the left, like neo-tree. Files open in
@@ -175,7 +182,7 @@ if opts.files ~= false then
       end
     end,
   }
-  rex.bind("ctrl+alt+shift+e", "rexstack_files")
+  bind("e", "ctrl+alt+shift+e", "rexstack_files")
 end
 
 -- Snapshots: the focused pane as a PNG, with emails and tokens masked.
@@ -215,5 +222,5 @@ if opts.snapshot ~= false then
       float("snapshot", command, { 0.62, 0.8, 0.36, 0.16 }, false)
     end,
   }
-  rex.bind("ctrl+alt+shift+s", "rexstack_snapshot")
+  bind("i", "ctrl+alt+shift+s", "rexstack_snapshot")
 end
