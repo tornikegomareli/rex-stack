@@ -890,6 +890,8 @@ func (m *model) kill(targets []*proc, sig syscall.Signal) {
 	case sent > 0:
 		m.say("→", fmt.Sprintf("sent %s to %d %s", name, sent, plural(sent, "process", "processes")), m.p.accent)
 		m.log("→", m.p.accent, what, "sent "+name+count)
+	default:
+		m.say("✓", "it had ended already", m.p.green)
 	}
 }
 

@@ -333,9 +333,14 @@ func TestSignalTree(t *testing.T) {
 	if len(root.kids) != 2 {
 		t.Fatalf("want two sleeps, got %d", len(root.kids))
 	}
-	// A pid whose start time does not match is another process: refused.
-	if sent, refused := signalTree(&proc{pid: root.pid, start: 1}, syscall.SIGTERM); sent != 0 || refused != 1 {
+	// A pid whose start time does not match names another process now: the
+	// one that was read has ended, so it gets no signal, and nothing refused.
+	if sent, refused := signalTree(&proc{pid: root.pid, start: 1}, syscall.SIGTERM); sent != 0 || refused != 0 {
 		t.Errorf("a stale pid: sent %d refused %d", sent, refused)
+	}
+	// A process that has ended is skipped too.
+	if sent, refused := signalTree(&proc{pid: 99999999, start: 1}, syscall.SIGTERM); sent != 0 || refused != 0 {
+		t.Errorf("an ended process: sent %d refused %d", sent, refused)
 	}
 	if sent, refused := signalTree(&proc{pid: 1}, syscall.SIGTERM); sent != 0 || refused != 1 {
 		t.Errorf("launchd: sent %d refused %d", sent, refused)

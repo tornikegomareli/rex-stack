@@ -21,9 +21,12 @@ func signalTree(p *proc, sig syscall.Signal) (sent, refused int) {
 	}
 	visit(p)
 	for _, q := range order {
-		if !killable(q) {
+		if protected(q) {
 			refused++
 			continue
+		}
+		if !alive(q) {
+			continue // it has ended, or its pid names a new process
 		}
 		switch err := syscall.Kill(q.pid, sig); err {
 		case nil:
@@ -36,13 +39,15 @@ func signalTree(p *proc, sig syscall.Signal) (sent, refused int) {
 	return sent, refused
 }
 
-// killable says whether the monitor may end q. It never ends launchd, itself
-// or the process that started it, and a pid must still name the process that
-// was read: a pid that a new process took is left alone.
-func killable(q *proc) bool {
-	if q.pid <= 1 || q.pid == os.Getpid() || q.pid == os.Getppid() {
-		return false
-	}
+// protected says whether the monitor must leave q alone: launchd, the
+// monitor itself and the process that started it.
+func protected(q *proc) bool {
+	return q.pid <= 1 || q.pid == os.Getpid() || q.pid == os.Getppid()
+}
+
+// alive says whether q still runs: its pid must still name the process that
+// was read, so a pid that a new process took is left alone.
+func alive(q *proc) bool {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", q.pid)
 	if err != nil {
 		return false
