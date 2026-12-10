@@ -29,7 +29,7 @@ const (
 	frame      = time.Second / 20
 	rowEase    = 90 * time.Millisecond // rows and the cursor glide to their lines
 	pointEvery = 250 * time.Millisecond
-	points     = 300 // history: 75 seconds
+	points     = 300         // history: 75 seconds
 	intro      = time.Second // on launch, the numbers count up from zero
 
 	// An item passes the one above it only when it is this much ahead, so rows
