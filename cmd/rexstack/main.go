@@ -16,6 +16,7 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
 	"github.com/tornikegomareli/rex-stack/internal/tree"
+	"github.com/tornikegomareli/rex-stack/internal/tui"
 )
 
 const usage = `usage:
@@ -31,7 +32,11 @@ const usage = `usage:
   rexstack pause                             keep the Rex app from moving the next pane for a second
   rexstack sessions setup                    add the hooks that let Claude Code sessions resume after Rex restarts
   rexstack sessions hook                     record a pane's session (Claude Code runs this)
-  rexstack sessions restore                  resume the sessions that ran when Rex stopped`
+  rexstack sessions restore                  resume the sessions that ran when Rex stopped
+  rexstack tui setup                         add the MCP server and skill that let Claude Code open TUIs
+  rexstack tui open SPEC                     open a json-render spec beside this pane, and print the outcome
+  rexstack tui prompt                        print how to write a spec
+  rexstack tui mcp                           the MCP server for this pane's TUI (Claude Code runs this)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -73,6 +78,10 @@ func main() {
 		rex.PauseMotion()()
 	case "sessions":
 		if err := sessionsCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "tui":
+		if err := tuiCmd(os.Args[2:]); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	case "resume":
@@ -131,6 +140,29 @@ func sessionsCmd(args []string) error {
 		fmt.Println(l)
 	}
 	return err
+}
+
+func tuiCmd(args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "setup":
+		bin, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		lines, err := tui.Setup(bin)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		return err
+	case len(args) == 2 && args[0] == "open":
+		return tui.Open(args[1], os.Stdout)
+	case len(args) == 1 && args[0] == "prompt":
+		return tui.Prompt()
+	case len(args) == 1 && args[0] == "mcp":
+		return tui.MCP()
+	}
+	exit(2, usage)
+	return nil
 }
 
 func exit(code int, msg string) {

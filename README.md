@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, and see what each agent uses of the machine. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -12,7 +12,7 @@ Review Claude Code's edits, save a checkpoint after every agent turn, save panes
 rexd install tornikegomareli/rex-stack
 ```
 
-[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools.
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. Agent-made TUIs also need Node.js 24 or later.
 
 ## Keys
 
@@ -128,6 +128,20 @@ Set it up once:
 This adds a SessionStart and a SessionEnd hook to `~/.claude/settings.json`, after a copy of the file in `settings.json.rex-stack.bak`, and records the sessions that run now. The hooks record which session each pane runs, and follow `/clear` and `/resume`.
 
 A session you end yourself, with `/exit`, is not resumed, and neither is a pane you closed. A session resumes only after Rex itself restarted, so restarting rexd or updating the plugin starts nothing. Only the account carries over; other flags, such as `--model`, do not.
+
+## Agent-made TUIs
+
+Claude Code can open a terminal UI that it writes for the task, in a pane to the right of its own: buttons to approve a deploy, a list or table to pick from, a form, a chart. You use it with the keys or the mouse, and Claude gets what you chose when it closes. While it is open, Claude can read it and press its controls, when you ask.
+
+Claude writes the UI as a [json-render](https://github.com/vercel-labs/json-render) spec. `@json-render/tui` draws it, and its MCP server gives Claude two tools: `snapshot` reads the screen, the controls and the state, and `act` focuses, types and presses. Each pane's Claude reaches only the TUI it opened.
+
+Set it up once:
+
+```sh
+~/.local/share/rexd/plugins/tornikegomareli.rex-stack/bin/rexstack tui setup
+```
+
+This adds the `rex-tui` MCP server to Claude Code for all projects, with `claude mcp add --scope user`, and the skill `~/.claude/skills/rex-tui`, which tells Claude how to write a spec and open it. Ask Claude for a TUI, or let it decide when one helps. To remove it, run `claude mcp remove rex-tui --scope user` and delete the skill's folder.
 
 ## Options
 

@@ -150,6 +150,34 @@ func Float(p Place, bounds [4]float64, label string, command []string, focus boo
 	return res.BlockIDs[0], nil
 }
 
+// Split opens a command in a new pane to the right of a block, and returns
+// the new block.
+func Split(session, anchor, label string, command []string, focus bool) (string, error) {
+	var res struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	err := Call(session, "session.new_split", map[string]any{
+		"session_id": session,
+		"anchor_id":  anchor,
+		"direction":  "horizontal",
+		"side":       "after",
+		"ratio":      0.5,
+		"focus":      focus,
+		"layout": map[string]any{"block": map[string]any{
+			"flavor":  Shell,
+			"label":   label,
+			"options": map[string]any{"command": command, "shell": "none"},
+		}},
+	}, &res)
+	if err != nil {
+		return "", err
+	}
+	if len(res.BlockIDs) == 0 {
+		return "", errors.New("session.new_split made no block")
+	}
+	return res.BlockIDs[0], nil
+}
+
 // Close closes a block. It is not an error if the block is already gone.
 func Close(session, block string) {
 	_ = Call(session, "block.close", map[string]any{"session_id": session, "block_id": block}, nil)

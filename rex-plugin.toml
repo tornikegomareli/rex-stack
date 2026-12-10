@@ -1,7 +1,7 @@
 id = "tornikegomareli.rex-stack"
 name = "rex-stack"
 version = "0.1.0"
-description = "Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree, an agent monitor and session resume for Rex."
+description = "Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree, an agent monitor, session resume and agent-made TUIs for Rex."
 homepage = "https://github.com/tornikegomareli/rex-stack"
 license = "MIT"
 rex_api = 24
@@ -18,3 +18,6 @@ path = "rex/resume.lua"
 
 [[build]]
 run = ["go", "build", "-o", "bin/rexstack", "./cmd/rexstack"]
+
+[[build]]
+run = ["npm", "ci", "--prefix", "tui", "--omit=dev"]
