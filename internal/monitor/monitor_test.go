@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -367,5 +368,29 @@ func TestNewRowsGoInAtTheirPlace(t *testing.T) {
 	m.take(&snapshot{agents: []*agent{a, b, c}})
 	if got := strings.Join(m.orders[agentsView], " "); got != "a c b" {
 		t.Errorf("c goes between a and b: %s", got)
+	}
+}
+
+func TestPaletteHuesDifferOnAnyBackground(t *testing.T) {
+	for _, bg := range []string{"#16242d", "#f4f1ea"} {
+		p := palette{bg: hex(bg), fg: hex("#d6e2ee")}
+		if bg != "#16242d" {
+			p.fg = hex("#1d2a33")
+		}
+		p.paint()
+		bl, _, _ := p.bg.lab()
+		colors := append(p.ramp[:], p.green, p.yellow, p.red)
+		for i, c := range colors {
+			l, a, b := c.lab()
+			if math.Abs(l-bl) < 0.3 {
+				t.Errorf("%s: color %d %v is too close to the background", bg, i, c)
+			}
+			for j := i + 1; j < len(p.ramp); j++ {
+				_, a2, b2 := p.ramp[j].lab()
+				if d := math.Abs(math.Remainder(math.Atan2(b, a)-math.Atan2(b2, a2), 2*math.Pi)) * 180 / math.Pi; d < 30 {
+					t.Errorf("%s: agents %d and %d are %.0f° apart", bg, i, j, d)
+				}
+			}
+		}
 	}
 }

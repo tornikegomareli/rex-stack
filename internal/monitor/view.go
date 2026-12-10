@@ -240,9 +240,9 @@ func (m *model) drawKPI(c *canvas, r rect) {
 				c.set(x0, y, '│', fg(p.line))
 			}
 		}
-		label := fg(p.faint)
+		label := fg(p.metric[i].mix(p.bg, 0.45))
 		if i == m.sortBy[m.view] {
-			label = fg(p.accent)
+			label = fg(p.metric[i]).strong()
 		}
 		c.text(x0+2, r.y, kpiNames[i], label)
 		num, unit := figure(i, t[i])
@@ -256,7 +256,7 @@ func (m *model) drawKPI(c *canvas, r rect) {
 		x := x0 + 2 + c.text(x0+2, r.y+1, num, fg(col).strong())
 		c.text(x, r.y+1, unit, fg(p.dim), x1-x-1)
 		if hist != nil {
-			m.trend(c, x0+2, r.y+2, x1-x0-4, hist[i], i, p.ramp[1].mix(p.bg, 0.35))
+			m.trend(c, x0+2, r.y+2, x1-x0-4, hist[i], i, p.metric[i].mix(p.bg, 0.2))
 		}
 	}
 }
@@ -443,7 +443,7 @@ func (m *model) drawList(c *canvas, r rect) {
 	if m.filter != "" {
 		note = "“" + m.filter + "” · " + strconv.Itoa(len(m.rows))
 	}
-	c.box(r.x, r.y, r.w, r.h, fg(p.line), title, fg(p.dim), note, fg(p.faint))
+	c.box(r.x, r.y, r.w, r.h, fg(p.line), title, fg(p.metric[k]), note, fg(p.faint))
 	in := r.inset()
 	if len(m.rows) == 0 {
 		msg, sub := "No agents run in Rex.", "Start Claude Code, Codex or another agent in a pane."
@@ -752,7 +752,7 @@ func (m *model) drawDetail(c *canvas, r rect) {
 	put("THREADS", strconv.Itoa(threads), p.fg)
 
 	k := m.sortBy[m.view]
-	m.chart(c, rect{in.x, in.y + 1, in.w, in.h - 3}, hist[k], k, m.colorOf(row.a))
+	m.chart(c, rect{in.x, in.y + 1, in.w, in.h - 3}, hist[k], k, p.metric[k])
 
 	in2, out, read, write := row.traffic()
 	y := in.y + in.h - 2
@@ -885,7 +885,7 @@ func (m *model) drawEvents(c *canvas, r rect) {
 		if e.who != "" {
 			x += 1 + c.text(x+1, y, e.who, fg(p.fg), in.x+in.w-x-2)
 		}
-		c.text(x+1, y, e.text, fg(p.dim), in.x+in.w-x-2)
+		c.text(x+1, y, e.text, fg(e.col.mix(p.dim, 0.35)), in.x+in.w-x-2)
 		if fade := float64(ago) / float64(400*time.Millisecond); fade < 1 {
 			c.fadeRect(rect{in.x, y, in.w, 1}, 1-fade)
 		}

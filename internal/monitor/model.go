@@ -182,7 +182,7 @@ func newModel(p palette, o Options) *model {
 }
 
 func Run(o Options) error {
-	pal := loadPalette(o.Self) // asks the terminal, so it comes before raw mode
+	pal := loadPalette() // asks the terminal, so it comes before raw mode
 	t, err := openTerm()
 	if err != nil {
 		return err

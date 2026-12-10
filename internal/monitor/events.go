@@ -149,10 +149,11 @@ func (m *model) prune(s *snapshot) {
 }
 
 // colorOf is an agent's color: the ramp in the list's order, so the busiest
-// agents stand out. The rest share a slate gray.
+// agents stand out. The rest share a gray, a step lighter than the machine's
+// other use.
 func (m *model) colorOf(a *agent) rgb {
 	if i, ok := m.rank[a.key]; ok && i < len(m.p.ramp) {
 		return m.p.ramp[i]
 	}
-	return m.p.ramp[len(m.p.ramp)-1].mix(m.p.other, 0.6)
+	return m.p.fg.mix(m.p.bg, 0.55)
 }

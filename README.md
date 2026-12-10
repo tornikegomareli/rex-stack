@@ -113,7 +113,7 @@ The title shows the most urgent state at the right: memory pressure, agents that
 
 `x` asks first and sends SIGTERM, so the process can clean up. If it still runs after 3 seconds, the monitor says so, and `X` forces it. Before each signal, the monitor checks that the pid still names the same process, so a pid that a new process took is never ended.
 
-The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It draws in your Rex theme's colors, and writes only the cells that change, in one synchronized update a frame.
+The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It takes the background and text color from your Rex theme, and its own hues for the rest: one for each total, and one for each of the six busiest agents, so a theme in one hue still shows them apart. It writes only the cells that change, in one synchronized update a frame.
 
 ## Resume Claude Code sessions
 
