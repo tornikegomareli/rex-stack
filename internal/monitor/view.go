@@ -738,27 +738,28 @@ func (m *model) drawDetail(c *canvas, r rect) {
 		threads = row.p.threads
 	}
 	x := in.x + 1
-	put := func(label, value string, col rgb) {
+	put := func(label, value string, lc, col rgb) {
 		if x+runewidth.StringWidth(label+value)+1 > in.x+in.w {
 			return
 		}
-		x += c.text(x, in.y, label+" ", fg(p.faint))
+		x += c.text(x, in.y, label+" ", fg(lc))
 		x += c.text(x, in.y, value, fg(col).strong()) + 3
 	}
-	put("CPU", percent(v[mCPU]), m.hot(mCPU, v[mCPU]))
-	put("PEAK", fmt.Sprintf("%.0f%%", peak), p.fg)
-	put("MEM", size(v[mMem]), m.hot(mMem, v[mMem]))
-	put("POWER", watts(v[mWatts]), m.hot(mWatts, v[mWatts]))
-	put("THREADS", strconv.Itoa(threads), p.fg)
+	tint := func(k int) rgb { return p.metric[k].mix(p.bg, 0.3) }
+	put("CPU", percent(v[mCPU]), tint(mCPU), m.hot(mCPU, v[mCPU]))
+	put("PEAK", fmt.Sprintf("%.0f%%", peak), tint(mCPU), p.fg)
+	put("MEM", size(v[mMem]), tint(mMem), m.hot(mMem, v[mMem]))
+	put("POWER", watts(v[mWatts]), tint(mWatts), m.hot(mWatts, v[mWatts]))
+	put("THREADS", strconv.Itoa(threads), p.faint, p.fg)
 
 	k := m.sortBy[m.view]
-	m.chart(c, rect{in.x, in.y + 1, in.w, in.h - 3}, hist[k], k, p.metric[k])
+	m.chart(c, rect{in.x, in.y + 1, in.w, in.h - 3}, hist[k], k)
 
 	in2, out, read, write := row.traffic()
 	y := in.y + in.h - 2
-	x = in.x + 1 + c.text(in.x+1, y, "NET ", fg(p.faint))
+	x = in.x + 1 + c.text(in.x+1, y, "NET ", fg(tint(mNet)))
 	x += c.text(x, y, "↓ "+rate(in2)+"  ↑ "+rate(out), fg(p.fg)) + 3
-	x += c.text(x, y, "DISK ", fg(p.faint))
+	x += c.text(x, y, "DISK ", fg(tint(mDisk)))
 	c.text(x, y, "read "+rate(read)+"  write "+rate(write), fg(p.fg), in.x+in.w-x)
 	y++
 	if row.p == nil {
@@ -785,9 +786,11 @@ func (m *model) drawDetail(c *canvas, r rect) {
 }
 
 // chart draws a metric over the last minute as an area, one second a column,
-// with its scale at the left. A dashed line marks the level where the metric
-// is high, and the area above it turns amber.
-func (m *model) chart(c *canvas, r rect, vals []float64, k int, col rgb) {
+// with its scale at the left. The area takes the metric's gradient by height,
+// dark and cool at the bottom, bright and warm at the top, and the top cell of
+// each column is lit. A dashed line marks the level where the metric is high,
+// and the area above it turns coral.
+func (m *model) chart(c *canvas, r rect, vals []float64, k int) {
 	p := m.p
 	rows := r.h - 1 // the last line is the time axis
 	if rows < 1 {
@@ -840,10 +843,13 @@ func (m *model) chart(c *canvas, r rect, vals []float64, k int, col rgb) {
 			n = max(n, 1)
 		}
 		for y := 0; y < rows && n > y*8; y++ {
-			level := (float64(y) + 0.5) / float64(rows) * top
-			cc := col.mix(p.bg, 0.35*(1-float64(y+1)/float64(rows))) // deeper at the bottom
-			if high > 0 && v > high && level >= high {
-				cc = p.yellow // the part of a high column above the line
+			f := (float64(y) + 0.5) / float64(rows)
+			cc := along(p.wave[k][:], f)
+			if high > 0 && v > high && f*top >= high {
+				cc = cc.mix(p.red, 0.6) // the part of a high column above the line
+			}
+			if n <= (y+1)*8 {
+				cc = cc.mix(p.fg, 0.2) // the crest
 			}
 			c.set(x, r.y+rows-1-y, bars[min(8, n-y*8)], fg(cc))
 		}
@@ -856,7 +862,7 @@ func (m *model) chart(c *canvas, r rect, vals []float64, k int, col rgb) {
 	span := min(pw, 60) // one column a second
 	c.text(px+pw-span, y, fmt.Sprintf(" -%ds ", span), fg(p.faint))
 	label := " " + strings.ToUpper(metricNames[k]) + " "
-	c.text(px+(pw-runewidth.StringWidth(label))/2, y, label, fg(p.dim))
+	c.text(px+(pw-runewidth.StringWidth(label))/2, y, label, fg(p.metric[k]))
 	c.right(px+pw-1, y, " now ", fg(p.faint))
 }
 

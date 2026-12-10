@@ -394,3 +394,15 @@ func TestPaletteHuesDifferOnAnyBackground(t *testing.T) {
 		}
 	}
 }
+
+func TestAlongPassesThroughEachStop(t *testing.T) {
+	stops := []rgb{{0, 0, 0}, {120, 60, 30}, {255, 255, 255}}
+	for _, c := range []struct {
+		f    float64
+		want rgb
+	}{{-1, stops[0]}, {0, stops[0]}, {0.5, stops[1]}, {1, stops[2]}, {2, stops[2]}} {
+		if got := along(stops, c.f); got != c.want {
+			t.Errorf("along(%v) = %v, want %v", c.f, got, c.want)
+		}
+	}
+}
