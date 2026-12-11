@@ -1,5 +1,5 @@
--- rex-stack: a Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree,
--- an agent monitor and a pull request inbox.
+-- rex-stack: a Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree
+-- and an agent monitor.
 -- Each part can be turned off, as in `rexd set tornikegomareli.rex-stack snapshot=false`.
 
 local plugin = rexd.plugin
@@ -230,34 +230,10 @@ if opts.monitor ~= false then
     category = "rex-stack",
     keywords = "monitor resources cpu memory ram power energy watts disk network ports processes kill agent usage top btop",
     run = function(ctx)
-      local command = { BIN, "monitor", "--pane", ctx.block_id }
-      if opts.prs ~= false then
-        command[#command + 1] = "--prs" -- pull requests' checks and reviews show in the events
-      end
-      return side_pane(ctx, "monitor", "after", 72, command)
+      return side_pane(ctx, "monitor", "after", 72, { BIN, "monitor", "--pane", ctx.block_id })
     end,
   }
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")
-end
-
--- Pull requests and issues of the focused pane's repository, with the pane
--- whose agent works on each branch, in a pane on the right. A pull request's
--- review comments and failing checks, or an issue, go to an agent with one key.
-if opts.prs ~= false then
-  rex.action{
-    name = "rexstack_prs",
-    title = "Pull Requests: Toggle Inbox",
-    description = "Show your pull requests with the agent that works on each, open their diffs, and send their reviews and failing checks to that agent.",
-    category = "rex-stack",
-    keywords = "pull requests pr github review comments checks ci actions failing inbox octo gh diff agent feedback",
-    run = function(ctx)
-      -- The inbox shows the repository of the pane the key was pressed in,
-      -- also when it is open already.
-      rex.exec{ BIN, "prs", "scope", ctx.block_id }
-      return side_pane(ctx, "prs", "after", 72, { BIN, "prs" })
-    end,
-  }
-  bind("o", "ctrl+alt+shift+o", "rexstack_prs")
 end
 
 -- Snapshots: the focused pane as a PNG, with emails and tokens masked.

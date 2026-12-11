@@ -153,27 +153,6 @@ func Float(p Place, bounds [4]float64, label string, command []string, focus boo
 // Split opens a command in a new pane to the right of a block, and returns
 // the new block.
 func Split(session, anchor, label string, command []string, focus bool) (string, error) {
-	return split(session, anchor, label, map[string]any{"command": command, "shell": "none"}, focus)
-}
-
-// SplitShell is Split for a command that runs as the person's terminals run
-// it: through their shell, with its startup files, in the folder dir. With
-// no command, the pane runs their shell.
-func SplitShell(session, anchor, label, dir string, command []string, focus bool) (string, error) {
-	options := map[string]any{"cwd": dir}
-	if command != nil {
-		// Without a command, the pane runs the shell, which reads its files.
-		options["command"], options["interactive"] = command, true
-	}
-	return split(session, anchor, label, options, focus)
-}
-
-// Focus focuses a block, and makes its window the active one.
-func Focus(session, block string) error {
-	return Call(session, "session.focus_block", map[string]any{"session_id": session, "block_id": block}, nil)
-}
-
-func split(session, anchor, label string, options map[string]any, focus bool) (string, error) {
 	var res struct {
 		BlockIDs []string `json:"block_ids"`
 	}
@@ -187,7 +166,7 @@ func split(session, anchor, label string, options map[string]any, focus bool) (s
 		"layout": map[string]any{"block": map[string]any{
 			"flavor":  Shell,
 			"label":   label,
-			"options": options,
+			"options": map[string]any{"command": command, "shell": "none"},
 		}},
 	}, &res)
 	if err != nil {
@@ -202,18 +181,4 @@ func split(session, anchor, label string, options map[string]any, focus bool) (s
 // Close closes a block. It is not an error if the block is already gone.
 func Close(session, block string) {
 	_ = Call(session, "block.close", map[string]any{"session_id": session, "block_id": block}, nil)
-}
-
-// Part is one piece of input for a terminal: text typed as is, a paste, or a
-// key such as enter.
-type Part struct {
-	Text  string `json:"text,omitempty"`
-	Paste string `json:"paste,omitempty"`
-	Key   string `json:"key,omitempty"`
-}
-
-// Input sends parts to a terminal in one write, so nothing the person types
-// lands between them. A paste followed by enter submits the text.
-func Input(session, block string, parts ...Part) error {
-	return Call(session, Terminal+".input", map[string]any{"block_id": block, "args": map[string]any{"parts": parts}}, nil)
 }

@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, send pull request reviews and issues to your agents, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -12,7 +12,7 @@ Review Claude Code's edits, save a checkpoint after every agent turn, save panes
 rexd install tornikegomareli/rex-stack
 ```
 
-[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. The pull request inbox needs the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`. Agent-made TUIs also need Node.js 24 or later.
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. Agent-made TUIs also need Node.js 24 or later.
 
 ## Keys
 
@@ -29,9 +29,8 @@ rexd set tornikegomareli.rex-stack leader=ctrl+p
 | Browse files | `ctrl+alt+shift+e` | leader `e` |
 | Snapshots | `ctrl+alt+shift+s` | leader `i` |
 | Agent monitor | `ctrl+alt+shift+m` | leader `m` |
-| Pull requests and issues | `ctrl+alt+shift+o` | leader `o` |
 
-Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files", "monitor" or "pull requests".
+Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files" or "monitor".
 
 ## Review Claude Code's edits
 
@@ -98,7 +97,7 @@ From the top:
 - **CPU and memory bars.** The whole machine as one bar each: every agent's share in its own color, the rest of the machine in gray, and the free part as a dotted track that is hatched where use is high.
 - **The list.** Agents or processes, ranked by one metric. Each row has a bar of its share, the number, a dotted line of the last seconds, and the change over the last ten seconds.
 - **The selected row.** All its numbers, and a chart of the last minute with a dashed line where the metric is high.
-- **Events.** Agents that start, end, finish a turn or wait for you, ports that open or close, CPU and memory spikes, and the processes you end. Your pull requests' checks that fail or pass, reviews, new comments and merges show here too, named by the agent that works on the branch.
+- **Events.** Agents that start, end, finish a turn or wait for you, ports that open or close, CPU and memory spikes, and the processes you end.
 
 The title shows the most urgent state at the right: memory pressure, agents that wait for you, high CPU, or how many agents work.
 
@@ -115,56 +114,6 @@ The title shows the most urgent state at the right: memory pressure, agents that
 `x` asks first and sends SIGTERM, so the process can clean up. If it still runs after 3 seconds, the monitor says so, and `X` forces it. Before each signal, the monitor checks that the pid still names the same process, so a pid that a new process took is never ended.
 
 The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It takes the background and text color from your Rex theme, and its own hues for the rest: one for each total, and one for each of the six busiest agents, so a theme in one hue still shows them apart. It writes only the cells that change, in one synchronized update a frame.
-
-## Pull requests and issues
-
-`ctrl+alt+shift+o` opens, in a pane on the right, the repository of the pane you pressed it in: its open pull requests, the newest first, as GitHub lists them. `tab` switches to its open issues, and to your pull requests in every repository. Press the key in another pane, and the open inbox switches to that pane's repository. A pane outside a clone shows only your pull requests.
-
-| Tab | Filters, with `f` | |
-| --- | --- | --- |
-| Pull requests | All, Yours, Assigned to you, Review requested | All open in the repository |
-| Issues | All, Yours, Assigned to you | All open in the repository |
-| All repos | Yours, Review requested | Every repository on GitHub |
-
-Each pull request shows its checks, who opened it, its review, its open review threads and the pane that works on its branch: a pane whose folder is a clone of the repository on that branch, with the agent that runs there.
-
-| | Keys |
-| --- | --- |
-| Next tab, or click it | `tab` |
-| Next filter, or click it | `f` |
-| Open the diff | `enter` `d` |
-| Send to an agent | `s` |
-| Go to the pane on the branch, or check it out in a new one | `c` |
-| An agent reviews it, then shows what it found | `R` |
-| Merge, or turn auto-merge on or off | `m` |
-| Clean up what merged pull requests left | `x` |
-| Open on GitHub | `o`, and `enter` on an issue |
-| Search by title, branch, author, label or number | `/` |
-| Read GitHub now | `r` |
-| All keys | `?` |
-
-`s` collects what the pull request asks to fix: a conflict with its base, the checks that failed, with the end of each GitHub Actions log, the review threads not resolved, the reviews that request changes, and the comments since the last commit. It shows all of it, and where it goes, before anything is sent. `n` adds a note of your own, and `enter` sends it.
-
-- **An agent runs in the pane.** The feedback goes in as a paste. An agent that is busy gets it when its turn ends. An agent that waits for your answer, such as a permission, gets nothing until you answer it.
-- **The pane shows a shell.** Claude Code starts there with the feedback. If a Claude Code session in that folder ended on the branch, it resumes that session.
-
-`s` on an issue sends its description and comments to an agent in a clone of its repository: one that waits for work, or else Claude Code in a new pane beside it, in a git worktree of its own, so it does not touch the files of agents already there. `t` picks another target, such as an agent that works now, which gets the issue when its turn ends.
-
-A Claude Code that starts logs in to the account of the last session in that pane, or in another pane of the same Rex session, as the [claude-accounts](https://github.com/tornikegomareli/rex-claude-accounts) plugin sets it.
-
-Comments and issues come from anyone who can write them, and an agent may act on what they say. Read them before you send.
-
-`c` makes a git worktree of the pull request's branch with `gh pr checkout`, from a clone that a pane has open, and opens your shell there in a new pane. A fork's branch can be pushed to as well. The worktrees go in `~/.local/state/rex-stack/worktrees`, outside your clones. If a pane is on the branch already, `c` goes to it.
-
-`R` starts Claude Code in a new pane, in a worktree of the branch, to review it. It may not edit files, commit, push or run `gh`. When it ends, the row shows how many problems it found, and `R` lists them: `space` picks, and `p` posts the picked ones to GitHub as one review from you, after you say yes. A finding on a line of the diff becomes a comment on that line; the rest go in the review's text.
-
-`m` asks before it merges, with your default merge method. A pull request that only waits for required checks or reviews gets auto-merge instead, where the repository allows it. A draft, a conflict or a branch behind its base gets the reason instead.
-
-When pull requests merge, their branches, worktrees and panes stay in your clones. The filters' line then says how many can go, and `x` lists them. `enter` closes the panes, removes the worktrees and deletes the branches. A branch with commits that did not merge, one checked out in the clone's own folder, a worktree with changes, and a pane whose agent still works all stay.
-
-The diff opens in a floating pane, in the same view as the review and the checkpoints, from a clone that a pane has open. If the clone lacks the commits, they are fetched without changing a branch. Without a clone, the diff opens on GitHub.
-
-The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. It reads the 50 newest open pull requests and issues of the repository; the tabs show how many are open. The monitor reads your pull requests too, for its events.
 
 ## Resume Claude Code sessions
 
@@ -202,7 +151,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ide`, `checkpoints`, `snapshot`, `files`, `monitor`, `prs`, `resume` | `true` | Set one to `false` to turn that part off |
+| `ide`, `checkpoints`, `snapshot`, `files`, `monitor`, `resume` | `true` | Set one to `false` to turn that part off |
 | `leader` | | A key, such as `ctrl+p`, that comes before each part's letter |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |
@@ -225,6 +174,7 @@ git for-each-ref --format='%(refname)' refs/rexstack | xargs -n1 git update-ref 
 
 - [rexd](https://github.com/tornikegomareli/rexd): installs Rex plugins and keeps them running.
 - [rexlauncher](https://github.com/tornikegomareli/rexlauncher): finds any pane by what was said in it, and runs any Rex action.
+- [rex-github](https://github.com/tornikegomareli/rex-github): the pull requests and issues of the repository you work in, beside your agents: sends reviews and failing checks to them, lets an agent review, merges and cleans up.
 - [rex-claude-accounts](https://github.com/tornikegomareli/rex-claude-accounts): starts Claude Code logged in to the account you pick.
 - [herdr2rex](https://github.com/tornikegomareli/herdr2rex): moves herdr workspaces into Rex.
 - [duorex](https://github.com/InsaneArts/duorex): a 3D iPhone Duo in a Rex pane.
