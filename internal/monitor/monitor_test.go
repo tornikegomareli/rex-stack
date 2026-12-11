@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tornikegomareli/rex-stack/internal/prs"
 )
 
 // procargs builds a kern.procargs2 reply: argc, the executable's path, NUL
@@ -409,5 +411,25 @@ func TestAlongPassesThroughEachStop(t *testing.T) {
 		if got := along(stops, c.f); got != c.want {
 			t.Errorf("along(%v) = %v, want %v", c.f, got, c.want)
 		}
+	}
+}
+
+func TestPRChangesGoToTheEvents(t *testing.T) {
+	m := newModel(palette{}, Options{})
+	m.p.red, m.p.green = rgb{1, 0, 0}, rgb{0, 1, 0}
+	panes := []prs.Pane{{Argv0: "claude", Cwd: "/src/app"}}
+	if who := prWho(prs.PR{Repo: "o/app", Branch: "fix"}, panes); who != "o/app" {
+		t.Errorf("a pull request no pane works on is named by its repository: %q", who)
+	}
+	m.logPR(prChange{prs.Change{Kind: "failed", Text: "#3 checks failed: build"}, "claude · app"})
+	m.logPR(prChange{prs.Change{Kind: "merged", Text: "#3 merged"}, "o/app"})
+	if len(m.events) != 2 {
+		t.Fatalf("events: %d", len(m.events))
+	}
+	if e := m.events[0]; e.mark != "✕" || e.col != m.p.red || e.who != "claude · app" || e.text != "PR #3 checks failed: build" {
+		t.Errorf("failed: %+v", e)
+	}
+	if e := m.events[1]; e.mark != "✓" || e.col != m.p.green || e.text != "PR #3 merged" {
+		t.Errorf("merged: %+v", e)
 	}
 }

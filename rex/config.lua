@@ -230,7 +230,11 @@ if opts.monitor ~= false then
     category = "rex-stack",
     keywords = "monitor resources cpu memory ram power energy watts disk network ports processes kill agent usage top btop",
     run = function(ctx)
-      return side_pane(ctx, "monitor", "after", 72, { BIN, "monitor", "--pane", ctx.block_id })
+      local command = { BIN, "monitor", "--pane", ctx.block_id }
+      if opts.prs ~= false then
+        command[#command + 1] = "--prs" -- pull requests' checks and reviews show in the events
+      end
+      return side_pane(ctx, "monitor", "after", 72, command)
     end,
   }
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")

@@ -98,7 +98,7 @@ From the top:
 - **CPU and memory bars.** The whole machine as one bar each: every agent's share in its own color, the rest of the machine in gray, and the free part as a dotted track that is hatched where use is high.
 - **The list.** Agents or processes, ranked by one metric. Each row has a bar of its share, the number, a dotted line of the last seconds, and the change over the last ten seconds.
 - **The selected row.** All its numbers, and a chart of the last minute with a dashed line where the metric is high.
-- **Events.** Agents that start, end, finish a turn or wait for you, ports that open or close, CPU and memory spikes, and the processes you end.
+- **Events.** Agents that start, end, finish a turn or wait for you, ports that open or close, CPU and memory spikes, and the processes you end. Your pull requests' checks that fail or pass, reviews, new comments and merges show here too, named by the agent that works on the branch.
 
 The title shows the most urgent state at the right: memory pressure, agents that wait for you, high CPU, or how many agents work.
 
@@ -137,7 +137,7 @@ Comments come from anyone who can comment on the pull request, and an agent may 
 
 The diff opens in a floating pane, in the same view as the review and the checkpoints, from a clone that a pane has open. If the clone lacks the commits, they are fetched without changing a branch. Without a clone, the diff opens on GitHub.
 
-The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once.
+The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. The monitor reads it too, for its events.
 
 ## Resume Claude Code sessions
 

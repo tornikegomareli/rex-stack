@@ -30,7 +30,7 @@ const usage = `usage:
   rexstack checkpoint restore --dir D COMMIT
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
   rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
-  rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine
+  rexstack monitor [--pane BLOCK] [--prs]    show what each agent in Rex uses of the machine
   rexstack prs                               show your pull requests and the panes whose agents work on them
   rexstack prs diff --dir D [--remote R] REPO NUMBER
   rexstack pause                             keep the Rex app from moving the next pane for a second
@@ -74,8 +74,9 @@ func main() {
 	case "monitor":
 		fs := flag.NewFlagSet("monitor", flag.ExitOnError)
 		pane := fs.String("pane", "", "the pane whose agent starts open")
+		withPRs := fs.Bool("prs", false, "log what happens to your pull requests")
 		fs.Parse(os.Args[2:])
-		if err := monitor.Run(monitor.Options{Pane: *pane, Self: os.Getenv("REX_BLOCK")}); err != nil {
+		if err := monitor.Run(monitor.Options{Pane: *pane, Self: os.Getenv("REX_BLOCK"), PRs: *withPRs}); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	case "prs":

@@ -21,6 +21,7 @@ import (
 type Options struct {
 	Pane string // the pane the monitor opened from; its agent starts open
 	Self string // the monitor's own pane
+	PRs  bool   // log what happens to the person's pull requests
 }
 
 const (
@@ -207,6 +208,10 @@ func Run(o Options) error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	go tree.HoldWidth(o.Self, width)
+	prChanges := make(chan []prChange, 1)
+	if o.PRs {
+		go watchPRs(prChanges)
+	}
 
 	tick := time.NewTicker(frame)
 	defer tick.Stop()
@@ -215,6 +220,11 @@ func Run(o Options) error {
 		case s := <-samples:
 			m.take(s)
 			continue // the next frame shows it
+		case cs := <-prChanges:
+			for _, c := range cs {
+				m.logPR(c)
+			}
+			continue
 		case e, ok := <-input:
 			if !ok || m.input(e) {
 				return nil
