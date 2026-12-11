@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tornikegomareli/rex-stack/internal/resume"
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 )
 
@@ -20,6 +21,7 @@ import (
 type Target struct {
 	Pane    Pane
 	Session string // the Claude Code session to resume in a shell, if any
+	Account string // the account of a Claude Code that starts
 }
 
 // Name is who gets the feedback, as "claude · drooop".
@@ -68,8 +70,25 @@ func FindTarget(pr PR) (Target, error) {
 	t := Target{Pane: *p}
 	if p.Agent() == "" {
 		t.Session = lastSession(claudeDir(), p.Cwd, pr.Branch)
+		t.Account = accountFor(*p, panes)
 	}
 	return t, nil
+}
+
+// accountFor is the account to start Claude Code with in a pane: the one
+// that last ran in the pane, or else in another pane of its Rex session.
+func accountFor(p Pane, panes []Pane) string {
+	if a := resume.Account(p.Block); a != "" {
+		return a
+	}
+	for _, q := range panes {
+		if q.SessionID == p.SessionID {
+			if a := resume.Account(q.Block); a != "" {
+				return a
+			}
+		}
+	}
+	return ""
 }
 
 // Send gives the message to the agent. An agent that works now gets it when
@@ -94,6 +113,9 @@ func (t Target) Send(msg string, pr PR) error {
 // command is what the shell runs: Claude Code with the file as its prompt.
 func (t Target) command(file string) string {
 	cmd := "claude "
+	if t.Account != "" {
+		cmd = resume.AccountVar + "=" + quote(t.Account) + " " + cmd
+	}
 	if t.Session != "" {
 		cmd += "--resume " + t.Session + " "
 	}

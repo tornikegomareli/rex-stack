@@ -219,3 +219,34 @@ func TestWrap(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestCommandStartsWithTheAccount(t *testing.T) {
+	got := (Target{Account: "/Users/me/.claude-work"}).command("/f.md")
+	if want := `CLAUDE_SECURESTORAGE_CONFIG_DIR='/Users/me/.claude-work' claude "$(cat '/f.md')"`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestAccountComesFromThePaneOrItsSession(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	os.MkdirAll(filepath.Join(state, "rex-stack"), 0o700)
+	os.WriteFile(filepath.Join(state, "rex-stack", "resume.json"), []byte(`{"panes":{"agent":{"account":"/work"},"own":{"account":"/own"}}}`), 0o600)
+	panes := []Pane{
+		{Block: "shell", SessionID: "s1"},
+		{Block: "agent", SessionID: "s1"},
+		{Block: "own", SessionID: "s2"},
+		{Block: "alone", SessionID: "s3"},
+	}
+	for block, want := range map[string]string{"own": "/own", "shell": "/work", "alone": ""} {
+		var p Pane
+		for _, q := range panes {
+			if q.Block == block {
+				p = q
+			}
+		}
+		if got := accountFor(p, panes); got != want {
+			t.Errorf("%s: %q, want %q", block, got, want)
+		}
+	}
+}

@@ -28,6 +28,13 @@ import (
 // account a session is logged in to.
 const account = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
 
+// AccountVar names that variable for other parts.
+const AccountVar = account
+
+// Account is the account of the last Claude Code session recorded in a pane,
+// or empty.
+func Account(block string) string { return load().Panes[block].Account }
+
 // pane is the session that ran in a Rex pane.
 type pane struct {
 	Session string    `json:"session"`
