@@ -71,7 +71,7 @@ func Run(args []string) int {
 	// person's settings allow edits, so every edit reaches the review pane.
 	// An ask rule wins over an allow rule.
 	if len(args) > 0 && args[0] == "--review-all" {
-		args = append([]string{"--settings", `{"permissions":{"ask":["Edit","Write","MultiEdit","NotebookEdit"]}}`}, args[1:]...)
+		args = append([]string{"--settings", `{"permissions":{"ask":["Edit","Write","NotebookEdit"]}}`}, args[1:]...)
 	}
 	cmd := exec.Command(claude, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
