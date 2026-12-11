@@ -56,15 +56,19 @@ A part installed alone has its own options, so set the leader for it: `rexd set 
 | --- | --- |
 | Next tab, or click it | `tab` |
 | Next filter, or click it | `f` |
-| Open the diff | `enter` `d` |
+| Open the diff, or read the issue | `enter` `d` |
 | Send to an agent | `s` |
 | Go to the pane on the branch, or check it out in a new one | `c` |
 | An agent reviews it, then shows what it found | `R` |
 | Merge, or turn auto-merge on or off | `m` |
 | Clean up what merged pull requests left | `x` |
-| Open on GitHub | `o`, and `enter` on an issue |
+| Open on GitHub | `o` |
 | Search by title, branch, author, label or number | `/` |
 | All keys | `?` |
+
+### Read an issue
+
+`enter` on an issue shows it in the pane: its labels, assignees, description and last 30 comments, with headings, code and quotes set apart. `s` sends it to an agent from there, and `o` opens it on GitHub.
 
 ### Send to an agent
 

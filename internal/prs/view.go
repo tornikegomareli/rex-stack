@@ -102,6 +102,9 @@ func (m *model) View() string {
 	if m.send != nil {
 		return m.sendView()
 	}
+	if m.issue != nil {
+		return m.issueView()
+	}
 	t := m.th
 	out := make([]string, 0, m.h)
 

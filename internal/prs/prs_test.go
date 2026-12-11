@@ -2,6 +2,7 @@ package prs
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestRepoOf(t *testing.T) {
@@ -774,5 +777,69 @@ func TestHunkReviewPromptNamesTheWindow(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
+	}
+}
+
+func TestEnterShowsAnIssueInThePane(t *testing.T) {
+	is := Issue{Repo: "o/r", Number: 6, Title: "Sort stations", URL: "https://github.com/o/r/issues/6", Author: "ann", Created: time.Now()}
+	m := &model{tab: issueTab, w: 60, h: 20, th: theme{}, view: RepoView{Issues: []Issue{is}}}
+	m.build()
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.issue == nil || m.issue.issue.Number != 6 {
+		t.Fatal("enter did not open the issue screen")
+	}
+	if !strings.Contains(m.View(), "Reading it…") {
+		t.Fatalf("before it is read:\n%s", m.View())
+	}
+	m.Update(issueReadMsg{key: is.Key(), fb: IssueFeedback{Issue: is, Body: "Sort them by distance."}})
+	if v := m.View(); !strings.Contains(v, "Sort them by distance.") || !strings.Contains(v, "Issue #6") {
+		t.Fatalf("after:\n%s", v)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.issue != nil {
+		t.Fatal("esc did not go back")
+	}
+}
+
+func TestIssueLines(t *testing.T) {
+	at := time.Now().Add(-3 * time.Hour)
+	fb := IssueFeedback{
+		Issue:    Issue{Title: "Sort stations by distance", Comments: 3},
+		Body:     "## Why\nWith more stations.\n```console\n$ tidewise stations\n```\n> a quote",
+		Comments: []Comment{{Author: "bob", Body: "+1", At: at}},
+	}
+	var got []string
+	for _, l := range issueLines(fb, 40) {
+		got = append(got, fmt.Sprintf("%d %s", l.kind, l.text))
+	}
+	want := []string{
+		fmt.Sprintf("%d Sort stations by distance", titleLine), "0 ",
+		fmt.Sprintf("%d ## Why", headingLine), fmt.Sprintf("%d With more stations.", textLine),
+		fmt.Sprintf("%d ```console", codeLine), fmt.Sprintf("%d $ tidewise stations", codeLine), fmt.Sprintf("%d ```", codeLine),
+		fmt.Sprintf("%d > a quote", quoteLine),
+		"0 ", fmt.Sprintf("%d 2 earlier comments are on GitHub.", noteLine),
+		"0 ", fmt.Sprintf("%d @bob · 3h", commentLine), fmt.Sprintf("%d +1", textLine),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if l := issueLines(IssueFeedback{Issue: Issue{Title: "T"}}, 40); l[2].kind != noteLine {
+		t.Fatalf("no description: %+v", l)
+	}
+}
+
+func TestIssueMessageClipsWhatTheScreenShowsWhole(t *testing.T) {
+	long := strings.Repeat("z", 5*bodyBytes)
+	fb := IssueFeedback{Issue: Issue{Number: 1, Repo: "o/r"}, Body: long, Comments: []Comment{{Author: "x", Body: long}}}
+	msg := fb.Message("")
+	if strings.Count(msg, "z") != 4*bodyBytes+bodyBytes || strings.Count(msg, " …") != 2 {
+		t.Fatalf("message keeps %d letters", strings.Count(msg, "z"))
+	}
+	var shown int
+	for _, l := range issueLines(fb, 100) {
+		shown += strings.Count(l.text, "z")
+	}
+	if shown != 2*5*bodyBytes {
+		t.Fatalf("screen shows %d letters", shown)
 	}
 }

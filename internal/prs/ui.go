@@ -130,6 +130,7 @@ type model struct {
 	leftovers []Leftover // what merged pull requests left in the clones
 	cleanup   *cleanupScreen
 	help      bool
+	issue     *issueScreen
 }
 
 // helpKeys are all the inbox's keys, which ? shows.
@@ -138,7 +139,7 @@ var helpKeys = [][2]string{
 	{"tab", "next tab: pull requests, issues, all repositories"},
 	{"f F", "next or last filter"},
 	{"/", "search"},
-	{"enter d", "the pull request's diff, or the issue on GitHub"},
+	{"enter d", "the pull request's diff, or the issue"},
 	{"s", "send the pull request's feedback, or the issue, to an agent"},
 	{"c", "go to the pane on the branch, or check it out in a new one"},
 	{"R", "an agent reviews the pull request; R again shows what it found"},
@@ -428,6 +429,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.findLeftovers()
 			}
 		}
+	case issueReadMsg:
+		if v := m.issue; v != nil && v.issue.Key() == msg.key {
+			v.read, v.fb, v.err = true, msg.fb, msg.err
+		}
 	case gatheredMsg:
 		if s := m.send; s != nil && s.key == msg.key {
 			s.gathered = true
@@ -493,6 +498,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.send != nil {
 			return m, m.sendKey(msg)
+		}
+		if m.issue != nil {
+			return m, m.issueKey(msg)
 		}
 		return m, m.key(msg)
 	case tea.MouseMsg:
@@ -714,8 +722,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		case it.pr != nil:
 			return m.diff(*it.pr)
 		default:
-			url := it.url()
-			return func() tea.Msg { return doneMsg{err: exec.Command("open", url).Run()} }
+			return m.openIssue(*it.issue)
 		}
 	case "s":
 		if it != nil {
@@ -1071,6 +1078,15 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 			s.scroll = max(0, s.scroll-3)
 		case tea.MouseButtonWheelDown:
 			s.scroll += 3
+		}
+		return nil
+	}
+	if v := m.issue; v != nil {
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			v.scroll = max(0, v.scroll-3)
+		case tea.MouseButtonWheelDown:
+			v.scroll += 3
 		}
 		return nil
 	}

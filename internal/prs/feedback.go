@@ -38,6 +38,7 @@ type Thread struct {
 // Comment is a comment or a review.
 type Comment struct {
 	Author, State, Body string
+	At                  time.Time // when it was written, where it is known
 }
 
 const (

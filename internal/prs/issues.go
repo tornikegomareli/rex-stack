@@ -23,8 +23,8 @@ type Issue struct {
 // Key names an issue across repositories.
 func (i Issue) Key() string { return strings.ToLower(i.Repo) + "#" + fmt.Sprint(i.Number) }
 
-// IssueFeedback is an issue with its description and comments, to send to
-// an agent.
+// IssueFeedback is an issue with its description and its last comments, to
+// show or to send to an agent.
 type IssueFeedback struct {
 	Issue    Issue
 	Body     string
@@ -40,22 +40,23 @@ func GatherIssue(is Issue) (IssueFeedback, error) {
 				Body     string
 				Comments struct {
 					Nodes []struct {
-						Author *author
-						Body   string
+						Author    *author
+						Body      string
+						CreatedAt time.Time
 					}
 				}
 			}
 		}
 	}
 	err := graphql(`query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { issue(number: $number) { body comments(last: 30) { nodes { author { login } body } } } } }`,
+  repository(owner: $owner, name: $name) { issue(number: $number) { body comments(last: 30) { nodes { author { login } body createdAt } } } } }`,
 		map[string]any{"owner": owner, "name": name, "number": is.Number}, &res)
 	if err != nil {
 		return IssueFeedback{}, err
 	}
-	f := IssueFeedback{Issue: is, Body: clip(res.Repository.Issue.Body, 4*bodyBytes)}
+	f := IssueFeedback{Issue: is, Body: res.Repository.Issue.Body}
 	for _, c := range res.Repository.Issue.Comments.Nodes {
-		f.Comments = append(f.Comments, Comment{Author: c.Author.name(), Body: clip(c.Body, bodyBytes)})
+		f.Comments = append(f.Comments, Comment{Author: c.Author.name(), Body: c.Body, At: c.CreatedAt})
 	}
 	return f, nil
 }
@@ -73,13 +74,13 @@ func (f IssueFeedback) Message(note string) string {
 	is := f.Issue
 	var b strings.Builder
 	fmt.Fprintf(&b, "GitHub issue #%d \"%s\" in %s.\n%s\n", is.Number, is.Title, is.Repo, is.URL)
-	if f.Body != "" {
-		b.WriteString("\n" + f.Body + "\n")
+	if body := clip(f.Body, 4*bodyBytes); body != "" {
+		b.WriteString("\n" + body + "\n")
 	}
 	if len(f.Comments) > 0 {
 		b.WriteString("\n## Comments\n")
 		for _, c := range f.Comments {
-			fmt.Fprintf(&b, "\n@%s: %s\n", c.Author, c.Body)
+			fmt.Fprintf(&b, "\n@%s: %s\n", c.Author, clip(c.Body, bodyBytes))
 		}
 	}
 	if note = strings.TrimSpace(note); note != "" {
