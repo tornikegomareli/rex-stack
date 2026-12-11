@@ -223,6 +223,12 @@ func (r *Repo) Show(commit string, now bool) error {
 		base, target = commit, tree
 		title = "since " + title
 	}
+	subject, _ := r.git("log", "-1", "--format=%s · %cr", commit)
+	return r.View(base, target, title, strings.TrimSpace(subject))
+}
+
+// View opens the diff view of what changed from base to target.
+func (r *Repo) View(base, target, title, subtitle string) error {
 	out, err := r.git("diff", "--name-status", "--no-renames", base, target)
 	if err != nil {
 		return err
@@ -232,10 +238,7 @@ func (r *Repo) Show(commit string, now bool) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	man := diffview.Manifest{Mode: "view", Title: title}
-	if subject, err := r.git("log", "-1", "--format=%s · %cr", commit); err == nil {
-		man.Subtitle = strings.TrimSpace(subject)
-	}
+	man := diffview.Manifest{Mode: "view", Title: title, Subtitle: subtitle}
 	for i, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		parts := strings.SplitN(line, "\t", 2)
 		if len(parts) != 2 {
