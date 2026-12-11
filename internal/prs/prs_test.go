@@ -698,3 +698,81 @@ func TestLeftoversAndCleanup(t *testing.T) {
 		t.Error("the worktree with changes lost them")
 	}
 }
+
+func TestParseHunkNotesReadsAgentAndUserNotes(t *testing.T) {
+	// As hunk 0.25.0 prints them.
+	out := []byte(`{"comments":[
+	  {"commentId":"mcp:6c85","filePath":"AGENTS.md","hunkIndex":1,"side":"new","line":64,"summary":"Read the design over MCP.","author":"claude","createdAt":"2026-12-11T11:56:50.460Z"},
+	  {"noteId":"user:1796990234404-1","source":"user","filePath":"AGENTS.md","hunkIndex":0,"newRange":[7,9],"body":"Link it from the roadmap.","author":"user","editable":true},
+	  {"noteId":"user:2","source":"user","filePath":"old.go","oldRange":[3,3],"body":"Keep this.","author":"user"},
+	  {"commentId":"mcp:empty","filePath":"x.go","side":"new","line":1,"summary":""}
+	]}`)
+	got := parseHunkNotes(out)
+	want := []HunkNote{
+		{ID: "mcp:6c85", Path: "AGENTS.md", Line: 64, Body: "Read the design over MCP.", Author: "claude"},
+		{ID: "user:1796990234404-1", Path: "AGENTS.md", Line: 9, Body: "Link it from the roadmap.", Author: "user", User: true},
+		{ID: "user:2", Path: "old.go", Line: 3, Old: true, Body: "Keep this.", Author: "user", User: true},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	if parseHunkNotes([]byte("hunk: No active session matches repoRoot /x.")) != nil {
+		t.Error("no window, no notes")
+	}
+}
+
+func TestHunkWindowsOfAPullRequest(t *testing.T) {
+	pr := PR{Head: "1ccbb5e", URL: "https://github.com/o/r/pull/9"}
+	var s1, s2, s3 hunkSession
+	s1.ID, s1.Review.Head = "range", "1ccbb5e"
+	s2.ID, s2.Review.URL = "gh", "https://github.com/o/r/pull/9"
+	s3.ID, s3.Review.Head = "other", "abc"
+	var ids []string
+	for _, s := range hunkSessionsFor(pr, []hunkSession{s1, s2, s3}) {
+		ids = append(ids, s.ID)
+	}
+	if !slices.Equal(ids, []string{"range", "gh"}) {
+		t.Fatalf("%v", ids)
+	}
+}
+
+func TestNotesFromHunkGoToTheAgent(t *testing.T) {
+	f := Feedback{PR: PR{Branch: "b", Base: "main"}, Notes: []HunkNote{{Path: "a.go", Line: 4, Body: "Rename this."}, {Path: "b.go", Line: 2, Old: true, Body: "Keep it."}}}
+	if f.Empty() || f.Count() != "2 notes of yours in Hunk" {
+		t.Fatalf("empty %v, count %q", f.Empty(), f.Count())
+	}
+	msg := f.Message("")
+	if !strings.Contains(msg, "## My notes on the diff\n\n### a.go:4\nRename this.\n\n### b.go:2 (a removed line)\nKeep it.\n") {
+		t.Fatalf("message:\n%s", msg)
+	}
+}
+
+func TestANoteOnARemovedLineGoesInTheReviewText(t *testing.T) {
+	lines := map[string]map[int]bool{"a.go": {3: true}}
+	body := reviewBody("h", []Finding{{Path: "a.go", Line: 3, Body: "old side", Old: true}, {Path: "a.go", Line: 3, Body: "new side"}}, lines)
+	comments := body["comments"].([]map[string]any)
+	if len(comments) != 1 || comments[0]["body"] != "new side" || !strings.Contains(body["body"].(string), "old side") {
+		t.Fatalf("%v", body)
+	}
+}
+
+func TestTurnEnded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	os.WriteFile(path, []byte(`{"type":"assistant"}`+"\n"), 0o600)
+	if turnEnded(path) {
+		t.Fatal("not yet")
+	}
+	os.WriteFile(path, []byte(`{"type":"assistant"}`+"\n"+`{"type":"system","subtype":"turn_duration"}`+"\n"), 0o600)
+	if !turnEnded(path) || turnEnded(path+".missing") {
+		t.Fatal("turn_duration ends a turn")
+	}
+}
+
+func TestHunkReviewPromptNamesTheWindow(t *testing.T) {
+	p := hunkReviewPrompt(PR{Number: 9, Title: "T", Repo: "o/r", Branch: "b", Base: "main"}, "/w/pr-9", "aaa", "bbb")
+	for _, want := range []string{"hunk skill show", "--repo /w/pr-9", "comment apply", "git diff aaa..bbb", "Do not change files"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+}

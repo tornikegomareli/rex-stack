@@ -22,17 +22,20 @@ type Finding struct {
 	Line     int    `json:"line"`
 	Severity string `json:"severity"`
 	Body     string `json:"body"`
+	Old      bool   `json:"-"` // on a removed line, from a Hunk note
+	Note     string `json:"-"` // the Hunk note it came from
 }
 
 // ReviewRun is a review an agent does of a pull request, in a pane.
 type ReviewRun struct {
 	Repo    string    `json:"repo"`
 	Number  int       `json:"number"`
-	Session string    `json:"session"` // the Claude Code session
-	Dir     string    `json:"dir"`     // the worktree it reads
-	Base    string    `json:"base"`    // where the branch left its base
-	Head    string    `json:"head"`    // the commit it reviews
-	Block   string    `json:"block"`   // its pane
+	Session string    `json:"session"`        // the Claude Code session
+	Dir     string    `json:"dir"`            // the worktree it reads
+	Base    string    `json:"base"`           // where the branch left its base
+	Head    string    `json:"head"`           // the commit it reviews
+	Block   string    `json:"block"`          // its pane
+	Hunk    string    `json:"hunk,omitempty"` // the pane of the Hunk window it leaves its notes in
 	Started time.Time `json:"started"`
 	Posted  bool      `json:"posted"`
 }
@@ -83,8 +86,23 @@ path is from the repository's root, line is in the new version of the file, and 
 		pr.Number, pr.Title, pr.Repo, pr.Branch, pr.Base, base, head)
 }
 
+// hunkReviewPrompt asks for the findings as notes in the Hunk window that
+// shows the change, beside the lines they are about.
+func hunkReviewPrompt(pr PR, dir, base, head string) string {
+	return fmt.Sprintf(`Review pull request #%d "%s" in %s: branch %s into %s. This folder is a git worktree of the branch, and a Hunk window beside you shows the change (git diff %s..%s).
+
+Run hunk skill show once and follow it. Use hunk session commands with --repo %s to read the change, and leave each finding as an inline note on the line it is about, with hunk session comment apply --repo %s --stdin. Say in each note what is wrong and how to fix it.
+
+Look for bugs, security problems, missing error handling, and tests that are missing or wrong. Leave out style and naming nits.
+
+Do not change files, commit, push, or post anything on GitHub. The person reads your notes in Hunk and picks which to post. When you are done, say how many notes you left.`,
+		pr.Number, pr.Title, pr.Repo, pr.Branch, pr.Base, base, head, dir, dir)
+}
+
 // StartReview opens a pane beside a clone of the repository, where Claude
-// Code reviews the pull request in a worktree of its branch.
+// Code reviews the pull request in a worktree of its branch. With Hunk, a
+// Hunk window shows the change, and Claude, below it, leaves its findings
+// there as notes.
 func StartReview(pr PR, panes []Pane, session string) (ReviewRun, error) {
 	dir, anchor, err := Worktree(pr, panes, session)
 	if err != nil {
@@ -95,11 +113,25 @@ func StartReview(pr PR, panes []Pane, session string) (ReviewRun, error) {
 		return ReviewRun{}, err
 	}
 	r := ReviewRun{Repo: pr.Repo, Number: pr.Number, Session: newUUID(), Dir: dir, Base: base, Head: head, Started: time.Now()}
-	cmd := append([]string{"claude", reviewPrompt(pr, base[:12], head[:12]), "--session-id", r.Session, "--disallowedTools"}, reviewTools...)
+	prompt := reviewPrompt(pr, base[:12], head[:12])
+	label := fmt.Sprintf("review #%d", pr.Number)
+	if h := hunkPath(); h != "" {
+		prompt = hunkReviewPrompt(pr, dir, base[:12], head[:12])
+		r.Hunk, err = rex.SplitShell(anchor.SessionID, anchor.Block, fmt.Sprintf("hunk #%d", pr.Number), dir, []string{h, "diff", base + ".." + head}, false)
+		if err != nil {
+			return ReviewRun{}, err
+		}
+		waitForHunk(dir) // Claude looks for the window as it starts
+	}
+	cmd := append([]string{"claude", prompt, "--session-id", r.Session, "--disallowedTools"}, reviewTools...)
 	if a := accountFor(*anchor, panes); a != "" {
 		cmd = append([]string{"/usr/bin/env", accountVar + "=" + a}, cmd...)
 	}
-	r.Block, err = rex.SplitShell(anchor.SessionID, anchor.Block, fmt.Sprintf("review #%d", pr.Number), dir, cmd, false)
+	if r.Hunk != "" {
+		r.Block, err = rex.SplitShellBelow(anchor.SessionID, r.Hunk, label, dir, cmd, false)
+	} else {
+		r.Block, err = rex.SplitShell(anchor.SessionID, anchor.Block, label, dir, cmd, false)
+	}
 	if err != nil {
 		return ReviewRun{}, err
 	}
@@ -147,10 +179,17 @@ func mergeBase(dir, remote string, number int, baseRef, base, head string) (stri
 
 var jsonBlock = regexp.MustCompile("(?s)```json\\s*\\n(.*?)\\n```")
 
-// ReadFindings reads the findings from the review agent's session, once its
-// last message has them. done is false until then.
+// ReadFindings reads the findings of a review: the notes in its Hunk window,
+// or else the JSON in the agent's last message. done is false until the
+// agent's turn ends.
 func ReadFindings(r ReviewRun) (findings []Finding, done bool, err error) {
 	path := filepath.Join(claudeDir(), "projects", notWord.ReplaceAllString(r.Dir, "-"), r.Session+".jsonl")
+	if r.Hunk != "" {
+		for _, n := range hunkNotes("--repo", r.Dir) {
+			findings = append(findings, Finding{Path: n.Path, Line: n.Line, Body: n.Body, Old: n.Old, Note: n.ID})
+		}
+		return findings, turnEnded(path), nil
+	}
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil, false, nil // it has not started yet
@@ -198,6 +237,12 @@ func ReadFindings(r ReviewRun) (findings []Finding, done bool, err error) {
 	return findings, true, nil
 }
 
+// turnEnded says whether an agent's session file shows a finished turn.
+func turnEnded(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && bytes.Contains(b, []byte(`"subtype":"turn_duration"`))
+}
+
 var hunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // commentable lists the lines GitHub takes comments on: the lines of the new
@@ -233,7 +278,7 @@ func reviewBody(head string, picked []Finding, lines map[string]map[int]bool) ma
 	var comments []map[string]any
 	var rest []string
 	for _, f := range picked {
-		if lines[f.Path][f.Line] {
+		if !f.Old && lines[f.Path][f.Line] {
 			comments = append(comments, map[string]any{"path": f.Path, "line": f.Line, "side": "RIGHT", "body": f.Body})
 		} else if f.Path != "" && f.Line > 0 {
 			rest = append(rest, fmt.Sprintf("- `%s:%d`: %s", f.Path, f.Line, f.Body))

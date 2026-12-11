@@ -188,6 +188,15 @@ func Close(session, block string) {
 // through their shell, with its startup files. With no command, the pane
 // runs their shell.
 func SplitShell(session, anchor, label, dir string, command []string, focus bool) (string, error) {
+	return splitShell(session, anchor, label, dir, command, focus, "horizontal", 0.5)
+}
+
+// SplitShellBelow is SplitShell for a pane below the block, 40% of its height.
+func SplitShellBelow(session, anchor, label, dir string, command []string, focus bool) (string, error) {
+	return splitShell(session, anchor, label, dir, command, focus, "vertical", 0.6)
+}
+
+func splitShell(session, anchor, label, dir string, command []string, focus bool, direction string, ratio float64) (string, error) {
 	options := map[string]any{"cwd": dir}
 	if command != nil {
 		// Without a command, the pane runs the shell, which reads its files.
@@ -199,9 +208,9 @@ func SplitShell(session, anchor, label, dir string, command []string, focus bool
 	err := Call(session, "session.new_split", map[string]any{
 		"session_id": session,
 		"anchor_id":  anchor,
-		"direction":  "horizontal",
+		"direction":  direction,
 		"side":       "after",
-		"ratio":      0.5,
+		"ratio":      ratio,
 		"focus":      focus,
 		"layout": map[string]any{"block": map[string]any{
 			"flavor":  Shell,

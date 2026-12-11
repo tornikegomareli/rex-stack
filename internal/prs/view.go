@@ -411,6 +411,9 @@ func (m *model) reviewView() string {
 			box = seg{"[x] ", t.accent, true}
 		}
 		sev := seg{fmt.Sprintf("%-7s", f.Severity), t.dim, false}
+		if f.Severity == "" {
+			sev.s = "" // a note from Hunk has none
+		}
 		switch f.Severity {
 		case "high":
 			sev.c = t.red
@@ -441,6 +444,9 @@ func (m *model) reviewView() string {
 	}
 	out = append(out, m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil))
 	keys := [][2]string{{"space", "pick"}, {"a", "all"}}
+	if rs.run.Hunk != "" {
+		keys = append(keys, [2]string{"enter", "show in Hunk"})
+	}
 	if picked > 0 {
 		keys = append(keys, [2]string{"p", "post"})
 	}

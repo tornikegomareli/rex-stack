@@ -3,10 +3,12 @@ package prs
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 )
@@ -14,7 +16,9 @@ import (
 // Diff shows what a pull request changes, as GitHub shows it: from where its
 // branch left the base branch to its last commit. It reads the commits from
 // the clone in dir, and fetches them from remote first if they are missing.
-// It runs in a floating pane, so it shows an error until a key is pressed.
+// With Hunk installed, Hunk shows it; with no clone, Hunk reads the pull
+// request from GitHub. It runs in a floating pane, so it shows an error until
+// a key is pressed.
 func Diff(dir, remote, repo string, number int) error {
 	err := diff(dir, remote, repo, number)
 	if err != nil {
@@ -25,6 +29,9 @@ func Diff(dir, remote, repo string, number int) error {
 }
 
 func diff(dir, remote, repo string, number int) error {
+	if dir == "" {
+		return hunkPR(repo, number)
+	}
 	fmt.Printf("\n  Reading #%d…", number)
 	out, err := gh("pr", "view", fmt.Sprint(number), "-R", repo, "--json", "baseRefOid,headRefOid,baseRefName,headRefName,title")
 	if err != nil {
@@ -44,8 +51,28 @@ func diff(dir, remote, repo string, number int) error {
 	if err != nil {
 		return err
 	}
+	if h := hunkPath(); h != "" {
+		if err := os.Chdir(dir); err != nil {
+			return err
+		}
+		return syscall.Exec(h, []string{"hunk", "diff", mb + ".." + pr.Head}, os.Environ())
+	}
 	title := fmt.Sprintf("#%d %s", number, pr.Title)
 	return view(dir, mb, pr.Head, title, repo+" · "+pr.HeadRef+" into "+pr.BaseRef)
+}
+
+// hunkPR opens a pull request in Hunk straight from GitHub, with gh's token,
+// which a private repository needs.
+func hunkPR(repo string, number int) error {
+	h := hunkPath()
+	if h == "" {
+		return errors.New("no clone of " + repo + " is open, and Hunk is not installed")
+	}
+	env := os.Environ()
+	if token, err := gh("auth", "token"); err == nil {
+		env = append(env, "GH_TOKEN="+strings.TrimSpace(string(token)))
+	}
+	return syscall.Exec(h, []string{"hunk", "gh", "pr", fmt.Sprintf("%s#%d", repo, number)}, env)
 }
 
 // view opens the diff view of what changed from base to target: it writes

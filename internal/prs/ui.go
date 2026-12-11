@@ -1,6 +1,7 @@
 package prs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -781,6 +782,26 @@ func (m *model) cleanupKey(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+// showInHunk moves the review's Hunk window to a finding, and focuses it.
+func showInHunk(run ReviewRun, f Finding) tea.Cmd {
+	return func() tea.Msg {
+		args := []string{"session", "navigate", "--repo", run.Dir}
+		if f.Note != "" {
+			args = append(args, "--comment", f.Note)
+		} else {
+			args = append(args, "--file", f.Path, "--new-line", fmt.Sprint(f.Line))
+		}
+		if _, err := runHunk(args...); err != nil {
+			return doneMsg{err: fmt.Errorf("hunk session navigate: %w", err)}
+		}
+		place, err := rex.Locate(run.Hunk)
+		if err != nil {
+			return doneMsg{err: errors.New("the review's Hunk pane closed")}
+		}
+		return doneMsg{err: rex.Focus(place.Session, run.Hunk)}
+	}
+}
+
 // findPR finds a pull request the inbox has read.
 func (m *model) findPR(key string) *PR {
 	for _, list := range [][]PR{m.view.PRs, m.inbox.Open} {
@@ -809,10 +830,14 @@ func (m *model) readReviews() {
 		return
 	}
 	m.reviewsAt = time.Now()
-	for _, rs := range m.reviews {
-		if !rs.done && !rs.run.Posted {
-			rs.findings, rs.done, rs.err = ReadFindings(rs.run)
+	for key, rs := range m.reviews {
+		// Notes in Hunk can change after the agent ends, as the person adds
+		// or deletes some, so those are read until the review is posted. The
+		// list stays still while its screen is open.
+		if rs.run.Posted || rs.done && rs.run.Hunk == "" || m.review != nil && m.review.key == key {
+			continue
 		}
+		rs.findings, rs.done, rs.err = ReadFindings(rs.run)
 	}
 }
 
@@ -875,6 +900,10 @@ func (m *model) reviewKey(msg tea.KeyMsg) tea.Cmd {
 		if pr := m.findPR(r.key); pr != nil {
 			m.review = nil
 			return m.startReview(*pr, true)
+		}
+	case "enter":
+		if rs.run.Hunk != "" && r.cur < len(rs.findings) {
+			return showInHunk(rs.run, rs.findings[r.cur])
 		}
 	case "p":
 		var picked []Finding
@@ -991,7 +1020,7 @@ func (m *model) startSend(it item) tea.Cmd {
 // pane has open. Without one, it opens the diff in the browser.
 func (m *model) diff(pr PR) tea.Cmd {
 	dir, remote := Checkout(pr.Repo, m.panes)
-	if dir == "" {
+	if dir == "" && hunkPath() == "" {
 		return func() tea.Msg {
 			err := exec.Command("open", pr.URL+"/files").Run()
 			return doneMsg{text: "No pane has a clone of " + pr.Repo + ", so the diff opened in the browser", err: err}
@@ -1007,7 +1036,10 @@ func (m *model) diff(pr PR) tea.Cmd {
 		if err != nil {
 			return doneMsg{err: err}
 		}
-		cmd := []string{exe, "github", "diff", "--dir", dir, "--remote", remote, pr.Repo, fmt.Sprint(pr.Number)}
+		cmd := []string{exe, "github", "diff", pr.Repo, fmt.Sprint(pr.Number)}
+		if dir != "" {
+			cmd = []string{exe, "github", "diff", "--dir", dir, "--remote", remote, pr.Repo, fmt.Sprint(pr.Number)}
+		}
 		_, err = rex.Float(place, [4]float64{0.04, 0.04, 0.92, 0.92}, fmt.Sprintf("#%d", pr.Number), cmd, true)
 		return doneMsg{err: err}
 	}

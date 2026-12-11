@@ -18,6 +18,7 @@ type Feedback struct {
 	Threads  []Thread
 	Reviews  []Comment
 	Comments []Comment
+	Notes    []HunkNote // what the person wrote in a Hunk window on the pull request
 }
 
 // Failure is a check that failed, with the end of its log when GitHub
@@ -155,6 +156,7 @@ func Gather(pr PR, login string) (Feedback, error) {
 		}
 	}
 	readLogs(pr.Repo, f.Failing)
+	f.Notes = userNotes(pr)
 
 	for _, t := range p.ReviewThreads.Nodes {
 		if t.IsResolved {
@@ -259,7 +261,7 @@ func clip(s string, n int) string {
 
 // Empty says whether there is nothing to fix.
 func (f Feedback) Empty() bool {
-	return !f.Conflict && len(f.Failing)+len(f.Threads)+len(f.Reviews)+len(f.Comments) == 0
+	return !f.Conflict && len(f.Failing)+len(f.Threads)+len(f.Reviews)+len(f.Comments)+len(f.Notes) == 0
 }
 
 // Count says what the feedback has, as "2 failing checks, 3 review threads".
@@ -279,6 +281,7 @@ func (f Feedback) Count() string {
 	add(len(f.Threads), "review thread", "review threads")
 	add(len(f.Reviews), "review", "reviews")
 	add(len(f.Comments), "comment", "comments")
+	add(len(f.Notes), "note of yours in Hunk", "notes of yours in Hunk")
 	return strings.Join(parts, ", ")
 }
 
@@ -335,6 +338,12 @@ func (f Feedback) Message(note string) string {
 		b.WriteString("\n## Comments since the last commit\n")
 		for _, c := range f.Comments {
 			fmt.Fprintf(&b, "\n@%s: %s\n", c.Author, c.Body)
+		}
+	}
+	if len(f.Notes) > 0 {
+		b.WriteString("\n## My notes on the diff\n")
+		for _, n := range f.Notes {
+			fmt.Fprintf(&b, "\n### %s\n%s\n", n.where(), n.Body)
 		}
 	}
 	if note = strings.TrimSpace(note); note != "" {

@@ -17,7 +17,7 @@ rexd install tornikegomareli/rex-stack           # every part
 rexd install tornikegomareli/rex-stack/github    # one part
 ```
 
-[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. One part alone needs rexd 0.4.0 or later. The GitHub part needs the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`, and agent-made TUIs need Node.js 24 or later.
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. One part alone needs rexd 0.4.0 or later. The GitHub part needs the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`, and uses [Hunk](#with-hunk) if you have it. Agent-made TUIs need Node.js 24 or later.
 
 | Part | | Alone | Key | With a leader |
 | --- | --- | --- | --- | --- |
@@ -89,6 +89,16 @@ A Claude Code that starts logs in to the same account as a Claude Code in that p
 `m` asks before it merges, with your default merge method. A pull request that only waits for required checks or reviews gets auto-merge instead, where the repository allows it. A draft, a conflict or a branch behind its base gets the reason instead.
 
 When pull requests merge, their branches, worktrees and panes stay in your clones. The filters' line then says how many can go, and `x` lists them. `enter` closes the panes, removes the worktrees and deletes the branches. A branch with commits that did not merge, one checked out in the clone's own folder, a worktree with changes, and a pane whose agent still works all stay.
+
+### With Hunk
+
+If [Hunk](https://github.com/modem-dev/hunk) is installed, as with `brew install hunk`, the GitHub pane uses it:
+
+- **The diff** opens in Hunk, with a sidebar of files and split or unified layouts. A pull request with no clone open opens in Hunk straight from GitHub, instead of in the browser.
+- **`R`** opens a Hunk window on the change, and Claude, in a pane below it, leaves each finding there as a note beside the line it is about. `R` again lists the notes, yours too, and `enter` shows one in Hunk. `p` posts the picked ones.
+- **Notes you write in Hunk** on a pull request, with `c`, go to its agent with the rest of the feedback when you press `s`.
+
+Without Hunk, rex-stack's own diff view shows the diff, and the review's findings come from the agent's last message.
 
 The pane reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. It reads the 50 newest open pull requests and issues; the tabs show how many are open.
 

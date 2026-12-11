@@ -33,7 +33,7 @@ const usage = `usage:
   rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine
   rexstack github                            show a repository's pull requests and issues, and the panes whose agents work on them
   rexstack github scope BLOCK                make the GitHub pane show the repository of BLOCK's folder
-  rexstack github diff --dir D [--remote R] REPO NUMBER
+  rexstack github diff [--dir D] [--remote R] REPO NUMBER
   rexstack pause                             keep the Rex app from moving the next pane for a second
   rexstack sessions setup                    add the hooks that let Claude Code sessions resume after Rex restarts
   rexstack sessions hook                     record a pane's session (Claude Code runs this)
@@ -182,7 +182,7 @@ func githubCmd(args []string) error {
 		return prs.SetScope(args[1])
 	case args[0] == "diff":
 		fs := flag.NewFlagSet("github diff", flag.ExitOnError)
-		dir := fs.String("dir", ".", "a clone of the repository")
+		dir := fs.String("dir", "", "a clone of the repository; without one, Hunk reads the pull request from GitHub")
 		remote := fs.String("remote", "origin", "the remote of the repository on GitHub")
 		fs.Parse(args[1:])
 		number, err := strconv.Atoi(fs.Arg(1))
