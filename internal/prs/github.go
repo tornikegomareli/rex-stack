@@ -19,25 +19,27 @@ import (
 
 // PR is a pull request, as the inbox shows it.
 type PR struct {
-	Repo     string    `json:"repo"`      // owner/name
-	HeadRepo string    `json:"head_repo"` // where the branch is, which differs for a fork
-	Number   int       `json:"number"`
-	Title    string    `json:"title"`
-	URL      string    `json:"url"`
-	State    string    `json:"state"` // OPEN, CLOSED or MERGED
-	Draft    bool      `json:"draft"`
-	Author   string    `json:"author"`
-	Branch   string    `json:"branch"`
-	Base     string    `json:"base"`
-	Updated  time.Time `json:"updated"`
-	Adds     int       `json:"adds"`
-	Dels     int       `json:"dels"`
-	Files    int       `json:"files"`
-	Review   string    `json:"review"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or empty
-	Checks   Checks    `json:"checks"`
-	Comments int       `json:"comments"` // comments on the pull request itself
-	Threads  int       `json:"threads"`  // review threads not resolved
-	Asked    bool      `json:"asked"`    // the person's review is requested
+	Repo      string    `json:"repo"`      // owner/name
+	HeadRepo  string    `json:"head_repo"` // where the branch is, which differs for a fork
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	URL       string    `json:"url"`
+	State     string    `json:"state"` // OPEN, CLOSED or MERGED
+	Draft     bool      `json:"draft"`
+	Author    string    `json:"author"`
+	Branch    string    `json:"branch"`
+	Base      string    `json:"base"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
+	Adds      int       `json:"adds"`
+	Dels      int       `json:"dels"`
+	Files     int       `json:"files"`
+	Review    string    `json:"review"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or empty
+	Checks    Checks    `json:"checks"`
+	Comments  int       `json:"comments"` // comments on the pull request itself
+	Threads   int       `json:"threads"`  // review threads not resolved
+	Asked     bool      `json:"asked"`    // the person's review is requested
+	Assignees []string  `json:"assignees"`
 }
 
 // Key names a pull request across repositories.
@@ -144,13 +146,14 @@ func graphql(query string, vars map[string]any, out any) error {
 
 const prFields = `
 fragment pr on PullRequest {
-  number title url state isDraft updatedAt
+  number title url state isDraft createdAt updatedAt
   repository { nameWithOwner }
   headRepository { nameWithOwner }
   headRefName baseRefName
   author { login }
   additions deletions changedFiles
   reviewDecision
+  assignees(first: 10) { nodes { login } }
   comments { totalCount }
   reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -166,6 +169,7 @@ type prNode struct {
 	URL        string
 	State      string
 	IsDraft    bool
+	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	Repository struct{ NameWithOwner string }
 	HeadRepo   *struct{ NameWithOwner string } `json:"headRepository"`
@@ -176,8 +180,11 @@ type prNode struct {
 	Deletions  int
 	Changed    int    `json:"changedFiles"`
 	Review     string `json:"reviewDecision"`
-	Comments   struct{ TotalCount int }
-	Threads    struct {
+	Assignees  struct {
+		Nodes []struct{ Login string }
+	}
+	Comments struct{ TotalCount int }
+	Threads  struct {
 		Nodes []struct{ IsResolved bool }
 	} `json:"reviewThreads"`
 	Commits struct {
@@ -233,7 +240,7 @@ func (c checkNode) name() string {
 func (n prNode) pr() PR {
 	p := PR{
 		Repo: n.Repository.NameWithOwner, Number: n.Number, Title: n.Title, URL: n.URL, State: n.State,
-		Draft: n.IsDraft, Branch: n.HeadRef, Base: n.BaseRef, Updated: n.UpdatedAt,
+		Draft: n.IsDraft, Branch: n.HeadRef, Base: n.BaseRef, Created: n.CreatedAt, Updated: n.UpdatedAt,
 		Adds: n.Additions, Dels: n.Deletions, Files: n.Changed, Review: n.Review, Comments: n.Comments.TotalCount,
 	}
 	p.HeadRepo = p.Repo
@@ -242,6 +249,9 @@ func (n prNode) pr() PR {
 	}
 	if n.Author != nil {
 		p.Author = n.Author.Login
+	}
+	for _, a := range n.Assignees.Nodes {
+		p.Assignees = append(p.Assignees, a.Login)
 	}
 	for _, t := range n.Threads.Nodes {
 		if !t.IsResolved {

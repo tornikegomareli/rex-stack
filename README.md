@@ -118,15 +118,24 @@ The monitor reads the agents' processes 10 times a second and shows each rate as
 
 ## Pull requests and issues
 
-`ctrl+alt+shift+o` opens your open pull requests in a pane on the right, and those that ask for your review. `tab` switches to the open issues of the repositories your panes have clones of. Each one shows its checks, its review, its open review threads and the pane that works on its branch. A pane works on a pull request when its folder is a clone of the repository and is on the pull request's branch. Those pull requests come first.
+`ctrl+alt+shift+o` opens, in a pane on the right, the repository of the pane you pressed it in: its open pull requests, the newest first, as GitHub lists them. `tab` switches to its open issues, and to your pull requests in every repository. Press the key in another pane, and the open inbox switches to that pane's repository. A pane outside a clone shows only your pull requests.
+
+| Tab | Filters, with `f` | |
+| --- | --- | --- |
+| Pull requests | All, Yours, Assigned to you, Review requested | All open in the repository |
+| Issues | All, Yours, Assigned to you | All open in the repository |
+| All repos | Yours, Review requested | Every repository on GitHub |
+
+Each pull request shows its checks, who opened it, its review, its open review threads and the pane that works on its branch: a pane whose folder is a clone of the repository on that branch, with the agent that runs there.
 
 | | Keys |
 | --- | --- |
-| Pull requests or issues | `tab` |
+| Next tab, or click it | `tab` |
+| Next filter, or click it | `f` |
 | Open the diff | `enter` `d` |
 | Send to an agent | `s` |
 | Open on GitHub | `o`, and `enter` on an issue |
-| Filter by title, repository, branch, label or number | `/` |
+| Search by title, branch, author, label or number | `/` |
 | Read GitHub now | `r` |
 
 `s` collects what the pull request asks to fix: the checks that failed, with the end of each GitHub Actions log, the review threads not resolved, the reviews that request changes, and the comments since the last commit. It shows all of it, and where it goes, before anything is sent. `n` adds a note of your own, and `enter` sends it.
@@ -142,7 +151,7 @@ Comments and issues come from anyone who can write them, and an agent may act on
 
 The diff opens in a floating pane, in the same view as the review and the checkpoints, from a clone that a pane has open. If the clone lacks the commits, they are fetched without changing a branch. Without a clone, the diff opens on GitHub.
 
-The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. It reads the last 30 updated open issues of each repository. The monitor reads it too, for its events.
+The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. It reads the 50 newest open pull requests and issues of the repository; the tabs show how many are open. The monitor reads your pull requests too, for its events.
 
 ## Resume Claude Code sessions
 

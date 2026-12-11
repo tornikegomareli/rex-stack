@@ -240,9 +240,9 @@ if opts.monitor ~= false then
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")
 end
 
--- Pull requests: yours and those that ask for your review, with the pane
+-- Pull requests and issues of the focused pane's repository, with the pane
 -- whose agent works on each branch, in a pane on the right. A pull request's
--- review comments and failing checks go to that agent with one key.
+-- review comments and failing checks, or an issue, go to an agent with one key.
 if opts.prs ~= false then
   rex.action{
     name = "rexstack_prs",
@@ -251,6 +251,9 @@ if opts.prs ~= false then
     category = "rex-stack",
     keywords = "pull requests pr github review comments checks ci actions failing inbox octo gh diff agent feedback",
     run = function(ctx)
+      -- The inbox shows the repository of the pane the key was pressed in,
+      -- also when it is open already.
+      rex.exec{ BIN, "prs", "scope", ctx.block_id }
       return side_pane(ctx, "prs", "after", 72, { BIN, "prs" })
     end,
   }

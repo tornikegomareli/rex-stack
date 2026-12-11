@@ -54,6 +54,35 @@ func (m *model) row(bg lipgloss.Color, left, right []seg) string {
 	return b.String()
 }
 
+// The tabs are this far apart, and the filters have this between them.
+const (
+	tabGap    = 3
+	filterSep = " · "
+)
+
+func (m *model) tabLabels() []string {
+	var out []string
+	for _, t := range m.tabs() {
+		label := tabNames[t]
+		switch {
+		case t == prTab && !m.view.At.IsZero():
+			label += fmt.Sprintf(" %d", m.view.PRTotal)
+		case t == issueTab && !m.view.At.IsZero():
+			label += fmt.Sprintf(" %d", m.view.IssueTotal)
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
+func (m *model) filterLabels() []string {
+	var out []string
+	for i, f := range filters[m.tab] {
+		out = append(out, fmt.Sprintf("%s %d", f, m.counts[i]))
+	}
+	return out
+}
+
 func (m *model) View() string {
 	if m.w == 0 || m.h == 0 {
 		return ""
@@ -64,9 +93,13 @@ func (m *model) View() string {
 	t := m.th
 	out := make([]string, 0, m.h)
 
-	loading, at, errText := m.loading, m.inbox.At, m.err
-	if m.tab == issueTab {
-		loading, at, errText = m.issuesLoading, m.issues.At, m.issuesErr
+	loading, at, errText := m.loading, m.view.At, m.err
+	title := m.view.Repo
+	if title == "" {
+		title = m.repo
+	}
+	if m.tab == allTab {
+		loading, at, errText, title = m.allLoading, m.inbox.At, m.allErr, "Your pull requests"
 	}
 	var status []seg
 	switch {
@@ -75,30 +108,43 @@ func (m *model) View() string {
 	case !at.IsZero():
 		status = []seg{{"updated " + ago(at), t.faint, false}}
 	}
+	out = append(out, m.row("", []seg{{" " + title, t.fg, true}}, append(status, seg{s: " "})))
+
 	tabs := []seg{{s: " "}}
-	for i, name := range []string{"Pull requests", "Issues"} {
-		if i == m.tab {
-			tabs = append(tabs, seg{name, t.fg, true})
+	for i, label := range m.tabLabels() {
+		if m.tabs()[i] == m.tab {
+			tabs = append(tabs, seg{label, t.accent, true})
 		} else {
-			tabs = append(tabs, seg{name, t.faint, false})
+			tabs = append(tabs, seg{label, t.faint, false})
 		}
-		tabs = append(tabs, seg{s: "   "})
+		tabs = append(tabs, seg{s: strings.Repeat(" ", tabGap)})
 	}
-	out = append(out, m.row("", tabs, append(status, seg{s: " "})))
+	out = append(out, m.row("", tabs, nil))
+
 	switch {
 	case m.typing:
-		out = append(out, m.row("", []seg{{" / ", t.accent, true}, {m.filter + "▏", t.fg, false}}, nil))
-	case m.filter != "":
-		out = append(out, m.row("", []seg{{" / ", t.faint, false}, {m.filter, t.dim, false}, {"   esc clears", t.faint, false}}, nil))
+		out = append(out, m.row("", []seg{{" / ", t.accent, true}, {m.search + "▏", t.fg, false}}, nil))
+	case m.search != "":
+		out = append(out, m.row("", []seg{{" / ", t.faint, false}, {m.search, t.dim, false}, {"   esc clears", t.faint, false}}, nil))
 	default:
-		out = append(out, "")
+		chips := []seg{{s: " "}}
+		for i, label := range m.filterLabels() {
+			if i > 0 {
+				chips = append(chips, seg{filterSep, t.faint, false})
+			}
+			if i == m.filter[m.tab] {
+				chips = append(chips, seg{label, t.fg, true})
+			} else {
+				chips = append(chips, seg{label, t.faint, false})
+			}
+		}
+		out = append(out, m.row("", chips, nil))
 	}
 
 	body := m.listLines()
-	h := m.listH()
-	for i := range h {
-		if m.top+i < len(body) {
-			out = append(out, body[m.top+i])
+	for i := range m.h - head - 2 {
+		if 2*m.top+i < len(body) {
+			out = append(out, body[2*m.top+i])
 		} else {
 			out = append(out, "")
 		}
@@ -112,10 +158,10 @@ func (m *model) View() string {
 	default:
 		out = append(out, "")
 	}
-	if m.tab == prTab {
-		out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send"}, {"o", "open"}, {"tab", "issues"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"}}))
+	if m.tab == issueTab {
+		out = append(out, m.keys([][2]string{{"enter", "open"}, {"s", "send"}, {"f", "filter"}, {"/", "search"}, {"tab", "next"}, {"q", "quit"}}))
 	} else {
-		out = append(out, m.keys([][2]string{{"enter", "open"}, {"s", "send"}, {"tab", "pull requests"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"}}))
+		out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send"}, {"o", "open"}, {"f", "filter"}, {"/", "search"}, {"tab", "next"}, {"q", "quit"}}))
 	}
 	return strings.Join(out, "\n")
 }
@@ -128,6 +174,15 @@ func (m *model) keys(pairs [][2]string) string {
 	return m.row("", segs, nil)
 }
 
+// opened is when an entry was opened. A read saved before it was kept has
+// only the update.
+func opened(created, updated time.Time) time.Time {
+	if created.IsZero() {
+		return updated
+	}
+	return created
+}
+
 func ago(t time.Time) string {
 	if time.Since(t) < time.Minute {
 		return "just now"
@@ -135,38 +190,30 @@ func ago(t time.Time) string {
 	return age(t) + " ago"
 }
 
-// listLines draws every line of the list, as lines() places them.
+// listLines draws the list: two lines for each item.
 func (m *model) listLines() []string {
 	t := m.th
 	if len(m.items) == 0 {
-		msg := "No open pull requests."
-		read, failed := !m.inbox.At.IsZero(), m.err != ""
-		if m.tab == issueTab {
-			msg = "No open issues in the repositories your panes work in."
-			if !m.panesAt.IsZero() && len(Repos(m.panes)) == 0 {
-				msg = "No pane is in a clone of a GitHub repository."
-			}
-			read, failed = !m.issues.At.IsZero(), m.issuesErr != ""
+		read, failed := !m.view.At.IsZero(), m.err != ""
+		if m.tab == allTab {
+			read, failed = !m.inbox.At.IsZero(), m.allErr != ""
 		}
+		msg := ""
 		switch {
-		case m.filter != "":
-			msg = "Nothing matches."
 		case !read && !failed:
 			msg = "Reading GitHub…"
 		case !read:
-			msg = ""
+		case m.search != "" || m.filter[m.tab] > 0 && m.tab != allTab:
+			msg = "Nothing matches."
+		case m.tab == issueTab:
+			msg = "No open issues."
+		default:
+			msg = "No open pull requests."
 		}
 		return []string{m.row("", []seg{{"  " + msg, t.dim, false}}, nil)}
 	}
 	var out []string
 	for i, it := range m.items {
-		if !it.entry() {
-			if i > 0 {
-				out = append(out, "")
-			}
-			out = append(out, m.row("", []seg{{"  " + it.header, t.faint, true}, {fmt.Sprintf("  %d", it.count), t.faint, false}}, nil))
-			continue
-		}
 		var a, b string
 		if it.pr != nil {
 			a, b = m.prLines(it, i == m.cur)
@@ -175,11 +222,20 @@ func (m *model) listLines() []string {
 		}
 		out = append(out, a, b)
 	}
+	// A repository can have more than were read.
+	shown, total := len(m.view.PRs), m.view.PRTotal
+	if m.tab == issueTab {
+		shown, total = len(m.view.Issues), m.view.IssueTotal
+	}
+	if m.tab != allTab && total > shown {
+		out = append(out, "", m.row("", []seg{{fmt.Sprintf("  The %d newest of %d show here.", shown, total), t.faint, false}}, nil))
+	}
 	return out
 }
 
-// prLines draws a pull request: its checks, number, title and age, then its
-// repository, the pane that works on it, and its review.
+// prLines draws a pull request: its checks, number, title and when it was
+// opened, then who opened it, or its repository across repositories, the
+// pane that works on it, and its review.
 func (m *model) prLines(it item, sel bool) (string, string) {
 	t, p := m.th, it.pr
 	var bg lipgloss.Color
@@ -200,10 +256,17 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 	if p.Draft {
 		title.c = t.dim
 	}
-	first := m.row(bg, []seg{bar, {s: " "}, glyph, {fmt.Sprintf(" #%d ", p.Number), t.dim, false}, title}, []seg{{age(p.Updated) + " ", t.faint, false}})
+	first := m.row(bg, []seg{bar, {s: " "}, glyph, {fmt.Sprintf(" #%d ", p.Number), t.dim, false}, title}, []seg{{age(opened(p.Created, p.Updated)) + " ", t.faint, false}})
 
 	dot := seg{" · ", t.faint, false}
-	line := []seg{{s: "      "}, {short(p.Repo), t.dim, false}}
+	// In a repository's tab, who opened it; across repositories, where it is.
+	line := []seg{{s: "      "}, {"by " + p.Author, t.dim, false}}
+	if m.tab == allTab {
+		line = []seg{{s: "      "}, {short(p.Repo), t.dim, false}}
+		if p.Asked {
+			line = append(line, dot, seg{"by " + p.Author, t.dim, false})
+		}
+	}
 	if o := it.owner; o != nil {
 		line = append(line, dot)
 		if a := o.Agent(); a != "" {
@@ -214,8 +277,9 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 		} else {
 			line = append(line, seg{"shell " + o.Folder(), t.faint, false})
 		}
-	} else if p.Asked && p.Author != "" {
-		line = append(line, dot, seg{"by " + p.Author, t.dim, false})
+	}
+	if p.Asked && m.tab != allTab {
+		line = append(line, dot, seg{"review requested", t.yellow, false})
 	}
 	if n := len(p.Checks.Failed); n > 0 {
 		line = append(line, dot, seg{plural(n, "check failed", "checks failed"), t.red, false})
@@ -246,12 +310,12 @@ func (m *model) issueLines(is Issue, sel bool) (string, string) {
 	if sel {
 		bg, bar = t.sel, seg{"▌", t.accent, false}
 	}
-	mine := slices.Contains(is.Assignees, m.inbox.Login) && m.inbox.Login != ""
+	mine := m.login() != "" && slices.Contains(is.Assignees, m.login())
 	glyph := seg{"○", t.faint, false}
 	if mine {
 		glyph = seg{"●", t.accent, false}
 	}
-	first := m.row(bg, []seg{bar, {s: " "}, glyph, {fmt.Sprintf(" #%d ", is.Number), t.dim, false}, {is.Title, t.fg, sel}}, []seg{{age(is.Updated) + " ", t.faint, false}})
+	first := m.row(bg, []seg{bar, {s: " "}, glyph, {fmt.Sprintf(" #%d ", is.Number), t.dim, false}, {is.Title, t.fg, sel}}, []seg{{age(opened(is.Created, is.Updated)) + " ", t.faint, false}})
 
 	dot := seg{" · ", t.faint, false}
 	line := []seg{{s: "      "}, {"by " + is.Author, t.dim, false}}

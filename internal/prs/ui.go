@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 	"github.com/tornikegomareli/rex-stack/internal/tree"
@@ -26,45 +27,53 @@ const (
 	poll       = time.Minute      // how often GitHub is read
 	panesEvery = 5 * time.Second  // how often the panes and their branches are read
 	sayFor     = 10 * time.Second // how long a line under the list stays
+	head       = 3                // lines above the list: the title, the tabs, the filters
 )
 
-// The inbox has two tabs.
+// The tabs: the repository's pull requests and issues, and the person's
+// pull requests in every repository.
 const (
 	prTab = iota
 	issueTab
+	allTab
 )
+
+var tabNames = []string{"Pull requests", "Issues", "All repos"}
+
+// filters are each tab's filters, as GitHub has them. The first is the
+// tab's default.
+var filters = [][]string{
+	prTab:    {"All", "Yours", "Assigned to you", "Review requested"},
+	issueTab: {"All", "Yours", "Assigned to you"},
+	allTab:   {"Yours", "Review requested"},
+}
 
 // Run shows the inbox until the person quits.
 func Run(o Options) error {
 	th := loadTheme() // asks the terminal, so it comes first
 	go tree.HoldWidth(o.Self, width)
-	m := &model{o: o, th: th, inbox: Cached(), issues: CachedIssues()}
-	m.tried, m.issuesTried = m.inbox.At, m.issues.At
-	m.build()
+	m := &model{o: o, th: th, inbox: Cached(), tab: allTab}
+	m.allTried = m.inbox.At
+	if place, err := rex.Locate(o.Self); err == nil {
+		m.session = place.Session
+	}
+	m.rescope()
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
 
-// item is a line of the list: a section's header, a pull request or an
-// issue.
+// item is a pull request or an issue in the list.
 type item struct {
-	header string
-	count  int
-	pr     *PR
-	issue  *Issue
-	owner  *Pane
+	pr    *PR
+	issue *Issue
+	owner *Pane
 }
 
-func (it item) entry() bool { return it.pr != nil || it.issue != nil }
-
 func (it item) key() string {
-	switch {
-	case it.pr != nil:
+	if it.pr != nil {
 		return "pr " + it.pr.Key()
-	case it.issue != nil:
-		return "issue " + it.issue.Key()
 	}
-	return ""
+	return "issue " + it.issue.Key()
 }
 
 func (it item) url() string {
@@ -75,29 +84,35 @@ func (it item) url() string {
 }
 
 type model struct {
-	o      Options
-	th     theme
-	w, h   int
-	inbox  Inbox
-	issues Issues
-	panes  []Pane
-	tab    int
-	items  []item
-	cur    int  // the selected item, always an entry when there is one
-	moved  bool // the person moved the selection, so it stays on its entry
-	top    int  // the first line shown
+	o       Options
+	th      theme
+	w, h    int
+	session string   // the inbox's Rex session, whose key sets its repository
+	repo    string   // the repository it shows, in lower case; empty for none
+	scoped  bool     // the scope was read once
+	view    RepoView // the repository's pull requests and issues
+	inbox   Inbox    // the person's pull requests in every repository
+	panes   []Pane
 
-	filter string
+	tab    int
+	filter [3]int // each tab's filter
+	items  []item
+	counts []int // how many entries each filter of the tab shows
+	cur    int   // the selected item
+	moved  bool  // the person moved the selection, so it stays on its entry
+	top    int   // the first item shown
+
+	search string
 	typing bool
 
-	loading       bool
-	tried         time.Time // the last read of pull requests, or its start
-	issuesLoading bool
-	issuesTried   time.Time
-	panesBusy     bool
-	panesAt       time.Time // zero until the panes were read once
-	err           string
-	issuesErr     string
+	loading    bool
+	tried      time.Time // the last read of the repository, or its start
+	allLoading bool
+	allTried   time.Time
+	panesBusy  bool
+	panesAt    time.Time
+	err        string
+	allErr     string
 
 	said   string
 	sayCol lipgloss.Color
@@ -137,12 +152,13 @@ func (s *sending) target() *Target {
 }
 
 type (
+	repoMsg struct {
+		repo string
+		v    RepoView
+		err  error
+	}
 	fetchedMsg struct {
 		in  Inbox
-		err error
-	}
-	issuesMsg struct {
-		is  Issues
 		err error
 	}
 	panesMsg struct {
@@ -170,15 +186,15 @@ type (
 	}
 )
 
-func fetch() tea.Msg {
+func fetchAll() tea.Msg {
 	in, err := Fetch()
 	return fetchedMsg{in, err}
 }
 
-func fetchIssues(repos []string) tea.Cmd {
+func fetchRepo(repo string) tea.Cmd {
 	return func() tea.Msg {
-		is, err := FetchIssues(repos)
-		return issuesMsg{is, err}
+		v, err := FetchRepo(repo)
+		return repoMsg{repo, v, err}
 	}
 }
 
@@ -191,33 +207,56 @@ func tick() tea.Cmd {
 	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *model) Init() tea.Cmd {
-	m.panesBusy = true
-	cmds := []tea.Cmd{readPanes, tick()}
-	if time.Since(m.tried) >= poll {
+// rescope reads the repository that the key last set, and shows it from
+// the last saved read until GitHub is read again.
+func (m *model) rescope() {
+	repo := Scope(m.session)
+	if m.scoped && repo == m.repo {
+		return // the key was pressed in the same repository, or not at all
+	}
+	m.scoped = true
+	m.repo, m.err, m.loading = repo, "", false
+	m.filter = [3]int{} // a repository opens on GitHub's default: all
+	m.view = RepoView{}
+	m.tab = allTab
+	if repo != "" {
+		m.view = CachedRepo(repo)
+		m.tab = prTab
+	}
+	m.tried = m.view.At
+	m.cur, m.moved, m.top = 0, false, 0
+	m.build()
+}
+
+// reads starts the reads of GitHub that are due: the repository's every
+// minute, and every repository's while its tab shows.
+func (m *model) reads() tea.Cmd {
+	var cmds []tea.Cmd
+	if m.repo != "" && !m.loading && time.Since(m.tried) >= poll {
 		m.loading, m.tried = true, time.Now()
-		cmds = append(cmds, fetch)
+		cmds = append(cmds, fetchRepo(m.repo))
+	}
+	if m.tab == allTab && !m.allLoading && time.Since(m.allTried) >= poll {
+		m.allLoading, m.allTried = true, time.Now()
+		cmds = append(cmds, fetchAll)
 	}
 	return tea.Batch(cmds...)
 }
 
-// readIssues reads the issues when they are a minute old, or when the panes
-// show other repositories than the last read did.
-func (m *model) readIssues(now bool) tea.Cmd {
-	if m.issuesLoading || m.panesAt.IsZero() {
-		return nil
-	}
-	repos := Repos(m.panes)
-	since := time.Since(m.issuesTried)
-	if !now && since < poll && (slices.Equal(repos, m.issues.Repos) || since < 10*time.Second) {
-		return nil
-	}
-	m.issuesLoading, m.issuesTried = true, time.Now()
-	return fetchIssues(repos)
+func (m *model) Init() tea.Cmd {
+	m.panesBusy = true
+	return tea.Batch(readPanes, tick(), m.reads())
 }
 
 func (m *model) say(col lipgloss.Color, text string) {
 	m.said, m.sayCol, m.saidAt = text, col, time.Now()
+}
+
+func (m *model) login() string {
+	if m.view.Login != "" {
+		return m.view.Login
+	}
+	return m.inbox.Login
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -226,45 +265,44 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.w, m.h = msg.Width, msg.Height
 		m.reveal()
 	case tickMsg:
-		cmds := []tea.Cmd{tick(), m.readIssues(false)}
-		if !m.loading && time.Since(m.tried) >= poll {
-			m.loading, m.tried = true, time.Now()
-			cmds = append(cmds, fetch)
-		}
+		m.rescope()
+		cmds := []tea.Cmd{tick(), m.reads()}
 		if !m.panesBusy && time.Since(m.panesAt) >= panesEvery {
 			m.panesBusy = true
 			cmds = append(cmds, readPanes)
 		}
 		return m, tea.Batch(cmds...)
-	case fetchedMsg:
+	case repoMsg:
+		if msg.repo != m.repo {
+			break // the key set another repository since
+		}
 		m.loading = false
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			break
 		}
-		changes := Changes(m.inbox, msg.in)
-		m.inbox, m.err = msg.in, ""
-		Save(msg.in)
+		changes := Changes(Inbox{At: m.view.At, Open: m.view.PRs}, Inbox{At: msg.v.At, Open: msg.v.PRs})
+		m.view, m.err = msg.v, ""
+		SaveRepo(msg.v)
 		if len(changes) > 0 {
 			c := changes[len(changes)-1]
-			m.say(m.kindColor(c.Kind), short(c.PR.Repo)+" "+c.Text)
+			m.say(m.kindColor(c.Kind), c.Text)
 		}
 		m.build()
-	case issuesMsg:
-		m.issuesLoading = false
+	case fetchedMsg:
+		m.allLoading = false
 		if msg.err != nil {
-			m.issuesErr = msg.err.Error()
+			m.allErr = msg.err.Error()
 			break
 		}
-		m.issues, m.issuesErr = msg.is, ""
-		SaveIssues(msg.is)
+		m.inbox, m.allErr = msg.in, ""
+		Save(msg.in)
 		m.build()
 	case panesMsg:
 		m.panesBusy, m.panesAt = false, time.Now()
 		if msg.err == nil {
 			m.panes = msg.panes
 			m.build()
-			return m, m.readIssues(false)
 		}
 	case gatheredMsg:
 		if s := m.send; s != nil && s.key == msg.key {
@@ -294,7 +332,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.key(msg)
 	case tea.MouseMsg:
-		m.mouse(msg)
+		return m, m.mouse(msg)
 	}
 	return m, nil
 }
@@ -311,149 +349,133 @@ func (m *model) kindColor(kind string) lipgloss.Color {
 	return m.th.accent
 }
 
-// build lists the tab's entries in sections. Pull requests go in three:
-// those a pane works on, the person's others, and those that ask for their
-// review. Issues go in one section for each repository.
+// keeps says whether filter f of the tab keeps a pull request.
+func (m *model) keepsPR(f int, p *PR) bool {
+	switch filters[m.tab][f] {
+	case "Yours":
+		return p.Author == m.login() && !(m.tab == allTab && p.Asked)
+	case "Assigned to you":
+		return slices.Contains(p.Assignees, m.login())
+	case "Review requested":
+		return p.Asked
+	}
+	return true
+}
+
+func (m *model) keepsIssue(f int, is *Issue) bool {
+	switch filters[m.tab][f] {
+	case "Yours":
+		return is.Author == m.login()
+	case "Assigned to you":
+		return slices.Contains(is.Assignees, m.login())
+	}
+	return true
+}
+
+// build lists the tab's entries that its filter and the search keep, the
+// newest first, as GitHub lists them, and counts what each filter keeps.
 func (m *model) build() {
 	var keep string
 	if it := m.selected(); it != nil && m.moved {
 		keep = it.key()
 	}
 	m.items = nil
-	type section struct {
-		title string
-		list  []item
-	}
-	var sections []section
-	if m.tab == prTab {
-		var own, mine, asked []item
-		for i := range m.inbox.Open {
-			p := &m.inbox.Open[i]
-			if !m.matches(fmt.Sprintf("#%d %s %s %s %s", p.Number, p.Title, p.Repo, p.Branch, p.Author)) {
-				continue
-			}
-			it := item{pr: p, owner: Owner(*p, m.panes)}
-			switch {
-			case it.owner != nil:
-				own = append(own, it)
-			case p.Asked:
-				asked = append(asked, it)
-			default:
-				mine = append(mine, it)
+	m.counts = make([]int, len(filters[m.tab]))
+	add := func(it item, keeps func(f int) bool) {
+		for f := range m.counts {
+			if keeps(f) {
+				m.counts[f]++
 			}
 		}
-		for _, list := range [][]item{own, mine, asked} {
-			slices.SortStableFunc(list, func(a, b item) int { return b.pr.Updated.Compare(a.pr.Updated) })
-		}
-		sections = []section{{"IN YOUR PANES", own}, {"YOURS", mine}, {"ASKED FOR YOUR REVIEW", asked}}
-	} else {
-		byRepo := map[string]*section{}
-		for i := range m.issues.List {
-			is := &m.issues.List[i]
-			if !m.matches(fmt.Sprintf("#%d %s %s %s %s %s", is.Number, is.Title, is.Repo, is.Author, strings.Join(is.Labels, " "), strings.Join(is.Assignees, " "))) {
-				continue
-			}
-			s := byRepo[is.Repo]
-			if s == nil {
-				s = &section{title: is.Repo}
-				byRepo[is.Repo] = s
-			}
-			s.list = append(s.list, item{issue: is})
-		}
-		for _, s := range byRepo {
-			slices.SortStableFunc(s.list, func(a, b item) int { return b.issue.Updated.Compare(a.issue.Updated) })
-			sections = append(sections, *s)
-		}
-		// The repository with the newest issue comes first.
-		slices.SortFunc(sections, func(a, b section) int { return b.list[0].issue.Updated.Compare(a.list[0].issue.Updated) })
-	}
-	for _, s := range sections {
-		if len(s.list) > 0 {
-			m.items = append(m.items, item{header: s.title, count: len(s.list)})
-			m.items = append(m.items, s.list...)
+		if keeps(m.filter[m.tab]) {
+			m.items = append(m.items, it)
 		}
 	}
-	m.cur = -1
+	switch m.tab {
+	case prTab, allTab:
+		list := m.view.PRs
+		if m.tab == allTab {
+			list = m.inbox.Open
+		}
+		for i := range list {
+			p := &list[i]
+			if m.matches(fmt.Sprintf("#%d %s %s %s %s", p.Number, p.Title, p.Repo, p.Branch, p.Author)) {
+				add(item{pr: p, owner: Owner(*p, m.panes)}, func(f int) bool { return m.keepsPR(f, p) })
+			}
+		}
+		slices.SortStableFunc(m.items, func(a, b item) int { return b.pr.Created.Compare(a.pr.Created) })
+	case issueTab:
+		for i := range m.view.Issues {
+			is := &m.view.Issues[i]
+			if m.matches(fmt.Sprintf("#%d %s %s %s %s", is.Number, is.Title, is.Author, strings.Join(is.Labels, " "), strings.Join(is.Assignees, " "))) {
+				add(item{issue: is}, func(f int) bool { return m.keepsIssue(f, is) })
+			}
+		}
+		slices.SortStableFunc(m.items, func(a, b item) int { return b.issue.Created.Compare(a.issue.Created) })
+	}
+	m.cur = 0
 	for i, it := range m.items {
-		if it.entry() && (m.cur < 0 || it.key() == keep) {
+		if it.key() == keep {
 			m.cur = i
-			if it.key() == keep {
-				break
-			}
 		}
 	}
 	m.reveal()
 }
 
 func (m *model) matches(hay string) bool {
-	return m.filter == "" || strings.Contains(strings.ToLower(hay), strings.ToLower(m.filter))
+	return m.search == "" || strings.Contains(strings.ToLower(hay), strings.ToLower(m.search))
 }
 
 func (m *model) selected() *item {
-	if m.cur < 0 || m.cur >= len(m.items) || !m.items[m.cur].entry() {
+	if m.cur < 0 || m.cur >= len(m.items) {
 		return nil
 	}
 	return &m.items[m.cur]
 }
 
-// lines lists the item on each line of the list: a header takes a line, and
-// a blank line before it; an entry takes two lines.
-func (m *model) lines() []int {
-	var out []int
-	for i, it := range m.items {
-		if !it.entry() {
-			if i > 0 {
-				out = append(out, -1)
-			}
-			out = append(out, i)
-		} else {
-			out = append(out, i, i)
-		}
-	}
-	return out
-}
+// listH is how many items the list shows. Each takes two lines.
+func (m *model) listH() int { return max(1, (m.h-head-2)/2) }
 
-func (m *model) listH() int { return max(1, m.h-4) }
-
-// reveal scrolls so the selected entry shows, with its header when it is the
-// first of its section.
+// reveal scrolls so the selected item shows.
 func (m *model) reveal() {
-	lines := m.lines()
-	first, last := -1, -1
-	for i, it := range lines {
-		if it == m.cur {
-			if first < 0 {
-				first = i
-			}
-			last = i
-		}
-	}
-	if first < 0 {
-		m.top = 0
-		return
-	}
-	if m.cur > 0 && !m.items[m.cur-1].entry() {
-		first-- // the header
-	}
 	h := m.listH()
-	if first < m.top {
-		m.top = first
+	if m.cur < m.top {
+		m.top = m.cur
 	}
-	if last >= m.top+h {
-		m.top = last - h + 1
+	if m.cur >= m.top+h {
+		m.top = m.cur - h + 1
 	}
-	m.top = max(0, min(m.top, len(lines)-h))
+	m.top = max(0, min(m.top, len(m.items)-h))
 }
 
 func (m *model) move(d int) {
 	m.moved = true
-	for i := m.cur + d; i >= 0 && i < len(m.items); i += d {
-		if m.items[i].entry() {
-			m.cur = i
-			break
-		}
-	}
+	m.cur = max(0, min(len(m.items)-1, m.cur+d))
 	m.reveal()
+}
+
+// tabs are the tabs that can show: the repository's only when there is one.
+func (m *model) tabs() []int {
+	if m.repo == "" {
+		return []int{allTab}
+	}
+	return []int{prTab, issueTab, allTab}
+}
+
+func (m *model) setTab(tab int) tea.Cmd {
+	if !slices.Contains(m.tabs(), tab) || tab == m.tab {
+		return nil
+	}
+	m.tab, m.cur, m.moved, m.top = tab, 0, false, 0
+	m.build()
+	return m.reads()
+}
+
+func (m *model) setFilter(f int) {
+	n := len(filters[m.tab])
+	m.filter[m.tab] = (f%n + n) % n
+	m.cur, m.moved, m.top = 0, false, 0
+	m.build()
 }
 
 func (m *model) key(msg tea.KeyMsg) tea.Cmd {
@@ -463,16 +485,16 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		case "enter":
 			m.typing = false
 		case "esc":
-			m.typing, m.filter = false, ""
+			m.typing, m.search = false, ""
 		case "backspace":
-			m.filter = dropLast(m.filter)
+			m.search = dropLast(m.search)
 		case "ctrl+u":
-			m.filter = ""
+			m.search = ""
 		case "ctrl+c":
 			return tea.Quit
 		default:
 			if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
-				m.filter += string(msg.Runes)
+				m.search += string(msg.Runes)
 			}
 		}
 		m.build()
@@ -483,41 +505,40 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "tab", "shift+tab":
-		m.tab = 1 - m.tab
-		m.cur, m.moved, m.top = -1, false, 0
-		m.build()
+		tabs := m.tabs()
+		i := slices.Index(tabs, m.tab)
+		if k == "tab" {
+			i++
+		} else {
+			i += len(tabs) - 1
+		}
+		return m.setTab(tabs[i%len(tabs)])
+	case "f":
+		m.setFilter(m.filter[m.tab] + 1)
+	case "F":
+		m.setFilter(m.filter[m.tab] - 1)
 	case "j", "down":
 		m.move(1)
 	case "k", "up":
 		m.move(-1)
 	case "g", "home":
-		m.cur = -1
-		m.move(1)
+		m.move(-len(m.items))
 	case "G", "end":
-		m.cur = len(m.items)
-		m.move(-1)
+		m.move(len(m.items))
 	case "pgdown", "ctrl+d":
-		for range m.listH() / 4 {
-			m.move(1)
-		}
+		m.move(m.listH() / 2)
 	case "pgup", "ctrl+u":
-		for range m.listH() / 4 {
-			m.move(-1)
-		}
+		m.move(-m.listH() / 2)
 	case "/":
 		m.typing = true
 	case "esc":
-		if m.filter != "" {
-			m.filter = ""
+		if m.search != "" {
+			m.search = ""
 			m.build()
 		}
 	case "r":
-		cmds := []tea.Cmd{readPanes, m.readIssues(true)}
-		if !m.loading {
-			m.loading, m.tried = true, time.Now()
-			cmds = append(cmds, fetch)
-		}
-		return tea.Batch(cmds...)
+		m.tried, m.allTried = time.Time{}, time.Time{}
+		return tea.Batch(readPanes, m.reads())
 	case "o":
 		if it != nil {
 			url := it.url()
@@ -542,7 +563,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 
 // startSend opens the send screen, and reads what to send and where.
 func (m *model) startSend(it item) tea.Cmd {
-	key, login := it.key(), m.inbox.Login
+	key, login := it.key(), m.login()
 	if pr := it.pr; pr != nil {
 		m.send = &sending{key: key, label: fmt.Sprintf("#%d", pr.Number), title: pr.Title, repo: pr.Repo, file: FileName(pr.Repo, pr.Number)}
 		pr := *pr
@@ -598,9 +619,22 @@ func (m *model) diff(pr PR) tea.Cmd {
 	}
 }
 
-func (m *model) mouse(msg tea.MouseMsg) {
+// spans places labels on a line as the view draws them: after a space, with
+// sep between them. It returns where each one starts and ends.
+func spans(labels []string, sep int) [][2]int {
+	out := make([][2]int, len(labels))
+	x := 1
+	for i, l := range labels {
+		w := runewidth.StringWidth(l)
+		out[i] = [2]int{x, x + w}
+		x += w + sep
+	}
+	return out
+}
+
+func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress {
-		return
+		return nil
 	}
 	if s := m.send; s != nil {
 		switch msg.Button {
@@ -609,7 +643,7 @@ func (m *model) mouse(msg tea.MouseMsg) {
 		case tea.MouseButtonWheelDown:
 			s.scroll += 3
 		}
-		return
+		return nil
 	}
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
@@ -617,12 +651,27 @@ func (m *model) mouse(msg tea.MouseMsg) {
 	case tea.MouseButtonWheelDown:
 		m.move(1)
 	case tea.MouseButtonLeft:
-		lines := m.lines()
-		if i := m.top + msg.Y - 2; msg.Y >= 2 && i < len(lines) && i-m.top < m.listH() && lines[i] >= 0 && m.items[lines[i]].entry() {
-			m.cur, m.moved = lines[i], true
-			m.reveal()
+		switch {
+		case msg.Y == 1:
+			for i, sp := range spans(m.tabLabels(), tabGap) {
+				if msg.X >= sp[0] && msg.X < sp[1] {
+					return m.setTab(m.tabs()[i])
+				}
+			}
+		case msg.Y == 2 && !m.typing && m.search == "":
+			for i, sp := range spans(m.filterLabels(), runewidth.StringWidth(filterSep)) {
+				if msg.X >= sp[0] && msg.X < sp[1] {
+					m.setFilter(i)
+				}
+			}
+		case msg.Y >= head:
+			if i := m.top + (msg.Y-head)/2; i < len(m.items) && (msg.Y-head)/2 < m.listH() {
+				m.cur, m.moved = i, true
+				m.reveal()
+			}
 		}
 	}
+	return nil
 }
 
 func (m *model) canSend() bool {

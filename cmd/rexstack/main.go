@@ -31,8 +31,9 @@ const usage = `usage:
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
   rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
   rexstack monitor [--pane BLOCK] [--prs]    show what each agent in Rex uses of the machine
-  rexstack prs                               show your pull requests and the panes whose agents work on them
+  rexstack prs                               show a repository's pull requests and issues, and the panes whose agents work on them
   rexstack prs diff --dir D [--remote R] REPO NUMBER
+  rexstack prs scope BLOCK                   make the inbox show the repository of BLOCK's folder
   rexstack pause                             keep the Rex app from moving the next pane for a second
   rexstack sessions setup                    add the hooks that let Claude Code sessions resume after Rex restarts
   rexstack sessions hook                     record a pane's session (Claude Code runs this)
@@ -177,6 +178,9 @@ func tuiCmd(args []string) error {
 func prsCmd(args []string) error {
 	if len(args) == 0 {
 		return prs.Run(prs.Options{Self: os.Getenv("REX_BLOCK")})
+	}
+	if len(args) == 2 && args[0] == "scope" {
+		return prs.SetScope(args[1])
 	}
 	if args[0] != "diff" {
 		exit(2, usage)

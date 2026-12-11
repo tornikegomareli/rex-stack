@@ -257,10 +257,111 @@ func TestIssueMessage(t *testing.T) {
 	}
 }
 
-func TestRepos(t *testing.T) {
-	panes := []Pane{pane("a", "", "", "", "", "", "o/b", "o/a"), pane("b", "", "", "", "", "", "o/a"), pane("c", "", "", "", "", "")}
-	if got := Repos(panes); !slices.Equal(got, []string{"o/a", "o/b"}) {
-		t.Fatalf("%q", got)
+func TestHomePrefersUpstreamThenOrigin(t *testing.T) {
+	cases := []struct {
+		remote map[string]string
+		want   string
+	}{
+		{map[string]string{"me/app": "origin", "org/app": "upstream"}, "org/app"},
+		{map[string]string{"me/app": "origin", "x/y": "backup"}, "me/app"},
+		{map[string]string{"b/b": "one", "a/a": "two"}, "a/a"},
+		{map[string]string{}, ""},
+	}
+	for _, c := range cases {
+		if got := home(c.remote); got != c.want {
+			t.Errorf("home(%v) = %q, want %q", c.remote, got, c.want)
+		}
+	}
+}
+
+func TestScopeIsReadForTheRexSession(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if repo := Scope("session:1"); repo != "" {
+		t.Fatalf("no scope yet: %q", repo)
+	}
+	path := scopePath("session:1")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte("org/app"), 0o600)
+	if repo := Scope("session:1"); repo != "org/app" {
+		t.Fatalf("scope %q", repo)
+	}
+	if repo := Scope("session:2"); repo != "" {
+		t.Fatalf("another session has its own scope: %q", repo)
+	}
+}
+
+func TestFiltersAndOrderAreGitHubs(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	m := &model{tab: prTab, view: RepoView{Login: "me", At: day(20), PRs: []PR{
+		{Repo: "o/r", Number: 1, Author: "me", Created: day(1)},
+		{Repo: "o/r", Number: 2, Author: "ann", Created: day(3), Assignees: []string{"me"}},
+		{Repo: "o/r", Number: 3, Author: "bob", Created: day(2), Asked: true},
+	}, Issues: []Issue{
+		{Repo: "o/r", Number: 4, Author: "me", Created: day(1)},
+		{Repo: "o/r", Number: 5, Author: "ann", Created: day(2), Assignees: []string{"me"}},
+	}}}
+	numbers := func() []int {
+		var out []int
+		for _, it := range m.items {
+			if it.pr != nil {
+				out = append(out, it.pr.Number)
+			} else {
+				out = append(out, it.issue.Number)
+			}
+		}
+		return out
+	}
+	m.build()
+	if got := numbers(); !slices.Equal(got, []int{2, 3, 1}) {
+		t.Fatalf("all, newest first: %v", got)
+	}
+	if !slices.Equal(m.counts, []int{3, 1, 1, 1}) {
+		t.Fatalf("counts %v", m.counts)
+	}
+	for f, want := range [][]int{1: {1}, 2: {2}, 3: {3}} {
+		if f == 0 {
+			continue
+		}
+		m.setFilter(f)
+		if got := numbers(); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", filters[prTab][f], got, want)
+		}
+	}
+	m.tab = issueTab
+	m.build()
+	if got := numbers(); !slices.Equal(got, []int{5, 4}) || !slices.Equal(m.counts, []int{2, 1, 1}) {
+		t.Fatalf("issues %v, counts %v", got, m.counts)
+	}
+	m.search = "#4"
+	m.build()
+	if got := numbers(); !slices.Equal(got, []int{4}) {
+		t.Fatalf("search: %v", got)
+	}
+}
+
+func TestEveryRepositoryWithoutAScope(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m := &model{session: "session:1"}
+	m.rescope()
+	if m.tab != allTab || !slices.Equal(m.tabs(), []int{allTab}) {
+		t.Fatalf("tab %d, tabs %v", m.tab, m.tabs())
+	}
+	path := scopePath("session:1")
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	os.WriteFile(path, []byte("org/app"), 0o600)
+	m.rescope()
+	if m.repo != "org/app" || m.tab != prTab {
+		t.Fatalf("the key set org/app: repo %q, tab %d", m.repo, m.tab)
+	}
+	m.tab, m.filter[prTab] = issueTab, 1
+	m.rescope() // nothing changed since
+	if m.tab != issueTab || m.filter[prTab] != 1 {
+		t.Fatal("the tab and filter stay when the scope does")
+	}
+	os.WriteFile(path, []byte("org/other"), 0o600)
+	m.rescope()
+	if m.repo != "org/other" || m.tab != prTab || m.filter[prTab] != 0 {
+		t.Fatalf("another repository opens on all its pull requests: %q tab %d filter %d", m.repo, m.tab, m.filter[prTab])
 	}
 }
 
