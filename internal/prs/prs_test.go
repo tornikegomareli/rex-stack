@@ -419,3 +419,16 @@ func TestAccountComesFromThePaneOrItsSession(t *testing.T) {
 		}
 	}
 }
+
+func TestAConflictIsFeedback(t *testing.T) {
+	f := Feedback{PR: PR{Number: 3, Branch: "fix", Base: "main"}, Conflict: true}
+	if f.Empty() {
+		t.Fatal("a conflict is something to fix")
+	}
+	if f.Count() != "conflicts with main" {
+		t.Errorf("count %q", f.Count())
+	}
+	if msg := f.Message(""); !strings.Contains(msg, "## Conflicts\n\nThe branch conflicts with main. Rebase it on the newest main") {
+		t.Errorf("message:\n%s", msg)
+	}
+}

@@ -40,6 +40,9 @@ type PR struct {
 	Threads   int       `json:"threads"`  // review threads not resolved
 	Asked     bool      `json:"asked"`    // the person's review is requested
 	Assignees []string  `json:"assignees"`
+	Conflict  bool      `json:"conflict"` // it conflicts with its base branch
+	AutoMerge bool      `json:"auto_merge"`
+	Head      string    `json:"head"` // its last commit
 }
 
 // Key names a pull request across repositories.
@@ -149,7 +152,7 @@ fragment pr on PullRequest {
   number title url state isDraft createdAt updatedAt
   repository { nameWithOwner }
   headRepository { nameWithOwner }
-  headRefName baseRefName
+  headRefName baseRefName headRefOid mergeable autoMergeRequest { enabledAt }
   author { login }
   additions deletions changedFiles
   reviewDecision
@@ -174,7 +177,10 @@ type prNode struct {
 	Repository struct{ NameWithOwner string }
 	HeadRepo   *struct{ NameWithOwner string } `json:"headRepository"`
 	HeadRef    string                          `json:"headRefName"`
-	BaseRef    string                          `json:"baseRefName"`
+	HeadOid    string                          `json:"headRefOid"`
+	Mergeable  string
+	AutoMerge  *struct{ EnabledAt time.Time } `json:"autoMergeRequest"`
+	BaseRef    string                         `json:"baseRefName"`
 	Author     *struct{ Login string }
 	Additions  int
 	Deletions  int
@@ -240,7 +246,8 @@ func (c checkNode) name() string {
 func (n prNode) pr() PR {
 	p := PR{
 		Repo: n.Repository.NameWithOwner, Number: n.Number, Title: n.Title, URL: n.URL, State: n.State,
-		Draft: n.IsDraft, Branch: n.HeadRef, Base: n.BaseRef, Created: n.CreatedAt, Updated: n.UpdatedAt,
+		Draft: n.IsDraft, Branch: n.HeadRef, Base: n.BaseRef, Created: n.CreatedAt, Updated: n.UpdatedAt, Head: n.HeadOid,
+		Conflict: n.Mergeable == "CONFLICTING", AutoMerge: n.AutoMerge != nil,
 		Adds: n.Additions, Dels: n.Deletions, Files: n.Changed, Review: n.Review, Comments: n.Comments.TotalCount,
 	}
 	p.HeadRepo = p.Repo

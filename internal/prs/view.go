@@ -281,6 +281,9 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 	if p.Asked && m.tab != allTab {
 		line = append(line, dot, seg{"review requested", t.yellow, false})
 	}
+	if p.Conflict {
+		line = append(line, dot, seg{"conflicts", t.red, false})
+	}
 	if n := len(p.Checks.Failed); n > 0 {
 		line = append(line, dot, seg{plural(n, "check failed", "checks failed"), t.red, false})
 	} else if p.Checks.Running > 0 {
@@ -294,6 +297,9 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 	}
 	if p.Threads > 0 {
 		line = append(line, dot, seg{plural(p.Threads, "open thread", "open threads"), t.yellow, false})
+	}
+	if p.AutoMerge {
+		line = append(line, dot, seg{"auto-merge", t.accent, false})
 	}
 	if p.Draft {
 		line = append(line, dot, seg{"draft", t.faint, false})

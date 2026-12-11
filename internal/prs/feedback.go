@@ -13,6 +13,7 @@ import (
 // since the last commit.
 type Feedback struct {
 	PR       PR
+	Conflict bool // the branch conflicts with its base
 	Failing  []Failure
 	Threads  []Thread
 	Reviews  []Comment
@@ -48,6 +49,7 @@ const feedbackQuery = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      mergeable
       commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl title summary }
@@ -78,7 +80,8 @@ func Gather(pr PR, login string) (Feedback, error) {
 	var res struct {
 		Repository struct {
 			PullRequest struct {
-				Commits struct {
+				Mergeable string
+				Commits   struct {
 					Nodes []struct {
 						Commit struct {
 							CommittedDate time.Time
@@ -132,7 +135,7 @@ func Gather(pr PR, login string) (Feedback, error) {
 		return Feedback{}, err
 	}
 	p := res.Repository.PullRequest
-	f := Feedback{PR: pr}
+	f := Feedback{PR: pr, Conflict: p.Mergeable == "CONFLICTING"}
 
 	var since time.Time // the last commit; what came before it may be fixed
 	if len(p.Commits.Nodes) > 0 {
@@ -256,7 +259,7 @@ func clip(s string, n int) string {
 
 // Empty says whether there is nothing to fix.
 func (f Feedback) Empty() bool {
-	return len(f.Failing)+len(f.Threads)+len(f.Reviews)+len(f.Comments) == 0
+	return !f.Conflict && len(f.Failing)+len(f.Threads)+len(f.Reviews)+len(f.Comments) == 0
 }
 
 // Count says what the feedback has, as "2 failing checks, 3 review threads".
@@ -268,6 +271,9 @@ func (f Feedback) Count() string {
 		} else if n > 1 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, many))
 		}
+	}
+	if f.Conflict {
+		parts = append(parts, "conflicts with "+f.PR.Base)
 	}
 	add(len(f.Failing), "failing check", "failing checks")
 	add(len(f.Threads), "review thread", "review threads")
@@ -281,6 +287,9 @@ func (f Feedback) Message(note string) string {
 	p := f.PR
 	var b strings.Builder
 	fmt.Fprintf(&b, "Feedback on pull request #%d \"%s\" in %s, branch %s into %s.\n%s\n", p.Number, p.Title, p.Repo, p.Branch, p.Base, p.URL)
+	if f.Conflict {
+		fmt.Fprintf(&b, "\n## Conflicts\n\nThe branch conflicts with %s. Rebase it on the newest %s, resolve the conflicts, run the checks, and push with --force-with-lease.\n", p.Base, p.Base)
+	}
 	if len(f.Failing) > 0 {
 		b.WriteString("\n## Failing checks\n")
 		for _, c := range f.Failing {
