@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 
 	"github.com/tornikegomareli/rex-stack/internal/checkpoint"
 )
@@ -44,21 +42,10 @@ func diff(dir, remote, repo string, number int) error {
 	if err != nil {
 		return err
 	}
-	has := func(oid string) bool {
-		return exec.Command("git", "-C", r.Top, "cat-file", "-e", oid+"^{commit}").Run() == nil
-	}
-	if !has(pr.Base) || !has(pr.Head) {
-		// The objects land in the clone, but no branch or ref changes.
-		fetch := exec.Command("git", "-C", r.Top, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-			remote, fmt.Sprintf("refs/pull/%d/head", number), "refs/heads/"+pr.BaseRef)
-		if b, err := fetch.CombinedOutput(); err != nil {
-			return fmt.Errorf("git fetch: %s", strings.TrimSpace(string(b)))
-		}
-	}
-	b, err := exec.Command("git", "-C", r.Top, "merge-base", pr.Base, pr.Head).Output()
+	mb, err := mergeBase(r.Top, remote, number, pr.BaseRef, pr.Base, pr.Head)
 	if err != nil {
-		return fmt.Errorf("%s and %s share no commit", pr.BaseRef, pr.HeadRef)
+		return err
 	}
 	title := fmt.Sprintf("#%d %s", number, pr.Title)
-	return r.View(strings.TrimSpace(string(b)), pr.Head, title, repo+" · "+pr.HeadRef+" into "+pr.BaseRef)
+	return r.View(mb, pr.Head, title, repo+" · "+pr.HeadRef+" into "+pr.BaseRef)
 }

@@ -58,6 +58,7 @@ func Run(o Options) error {
 		m.session = place.Session
 	}
 	m.rescope()
+	m.loadReviews()
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
@@ -120,6 +121,25 @@ type model struct {
 
 	send *sending
 	ask  *asking
+
+	reviews   map[string]*reviewState // agent reviews, by pull request
+	reviewsAt time.Time
+	review    *reviewScreen
+}
+
+// reviewState is an agent's review of a pull request, and what it found.
+type reviewState struct {
+	run      ReviewRun
+	findings []Finding
+	done     bool
+	err      error
+}
+
+// reviewScreen shows a review's findings, to pick the ones to post.
+type reviewScreen struct {
+	key    string
+	picked []bool
+	cur    int
 }
 
 // asking is a question that waits for y before anything goes to GitHub or
@@ -207,6 +227,11 @@ type (
 		title, done string
 		err         error
 	}
+	reviewMsg struct {
+		key string
+		run ReviewRun
+		err error
+	}
 )
 
 func fetchAll() tea.Msg {
@@ -289,6 +314,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reveal()
 	case tickMsg:
 		m.rescope()
+		m.readReviews()
 		cmds := []tea.Cmd{tick(), m.reads()}
 		if !m.panesBusy && time.Since(m.panesAt) >= panesEvery {
 			m.panesBusy = true
@@ -360,14 +386,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.err = msg.err
 				break
 			}
-			m.ask = nil
+			m.ask, m.review = nil, nil
 			m.say(m.th.green, msg.done)
+			m.loadReviews()
 			m.tried, m.allTried = time.Time{}, time.Time{} // read GitHub again now
 			return m, m.reads()
 		}
+	case reviewMsg:
+		if msg.err != nil {
+			m.say(m.th.red, msg.err.Error())
+			break
+		}
+		m.reviews[msg.key] = &reviewState{run: msg.run}
+		m.say(m.th.accent, fmt.Sprintf("an agent reviews #%d in a new pane", msg.run.Number))
 	case tea.KeyMsg:
 		if m.ask != nil {
 			return m, m.askKey(msg)
+		}
+		if m.review != nil {
+			return m, m.reviewKey(msg)
 		}
 		if m.send != nil {
 			return m, m.sendKey(msg)
@@ -607,6 +644,127 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if it != nil && it.pr != nil {
 			return m.checkout(*it.pr, it.owner)
 		}
+	case "R":
+		if it != nil && it.pr != nil {
+			return m.startReview(*it.pr, false)
+		}
+	}
+	return nil
+}
+
+// findPR finds a pull request the inbox has read.
+func (m *model) findPR(key string) *PR {
+	for _, list := range [][]PR{m.view.PRs, m.inbox.Open} {
+		for i := range list {
+			if list[i].Key() == key {
+				return &list[i]
+			}
+		}
+	}
+	return nil
+}
+
+func (m *model) loadReviews() {
+	m.reviews = map[string]*reviewState{}
+	for key, run := range Reviews() {
+		m.reviews[key] = &reviewState{run: run}
+	}
+	m.reviewsAt = time.Time{}
+	m.readReviews()
+}
+
+// readReviews reads, every few seconds, the findings of the reviews that
+// still run.
+func (m *model) readReviews() {
+	if time.Since(m.reviewsAt) < 3*time.Second {
+		return
+	}
+	m.reviewsAt = time.Now()
+	for _, rs := range m.reviews {
+		if !rs.done && !rs.run.Posted {
+			rs.findings, rs.done, rs.err = ReadFindings(rs.run)
+		}
+	}
+}
+
+// startReview opens the findings of the pull request's review, focuses the
+// review's pane while it runs, or starts a review.
+func (m *model) startReview(pr PR, again bool) tea.Cmd {
+	key := pr.Key()
+	rs := m.reviews[key]
+	switch {
+	case rs == nil || rs.run.Posted || again:
+	case rs.err != nil:
+		m.say(m.th.red, rs.err.Error())
+		return nil
+	case !rs.done:
+		block := rs.run.Block
+		return func() tea.Msg {
+			place, err := rex.Locate(block)
+			if err != nil {
+				return doneMsg{err: fmt.Errorf("the review's pane closed before it ended; R again starts a new review")}
+			}
+			return doneMsg{text: fmt.Sprintf("the review of #%d still runs", pr.Number), err: rex.Focus(place.Session, block)}
+		}
+	default:
+		m.review = &reviewScreen{key: key, picked: make([]bool, len(rs.findings))}
+		for i := range m.review.picked {
+			m.review.picked[i] = true
+		}
+		return nil
+	}
+	panes, session := m.panes, m.session
+	m.say(m.th.dim, fmt.Sprintf("starting a review of #%d…", pr.Number))
+	return func() tea.Msg {
+		run, err := StartReview(pr, panes, session)
+		return reviewMsg{key: key, run: run, err: err}
+	}
+}
+
+func (m *model) reviewKey(msg tea.KeyMsg) tea.Cmd {
+	r := m.review
+	rs := m.reviews[r.key]
+	switch msg.String() {
+	case "ctrl+c":
+		return tea.Quit
+	case "esc", "q":
+		m.review = nil
+	case "j", "down":
+		r.cur = min(r.cur+1, len(r.picked)-1)
+	case "k", "up":
+		r.cur = max(r.cur-1, 0)
+	case " ", "x":
+		if r.cur < len(r.picked) {
+			r.picked[r.cur] = !r.picked[r.cur]
+		}
+	case "a":
+		all := !slices.Contains(r.picked, false)
+		for i := range r.picked {
+			r.picked[i] = !all
+		}
+	case "n":
+		if pr := m.findPR(r.key); pr != nil {
+			m.review = nil
+			return m.startReview(*pr, true)
+		}
+	case "p":
+		var picked []Finding
+		for i, ok := range r.picked {
+			if ok {
+				picked = append(picked, rs.findings[i])
+			}
+		}
+		if len(picked) == 0 {
+			return nil
+		}
+		run := rs.run
+		m.ask = &asking{
+			title: fmt.Sprintf("Post the review of #%d", run.Number),
+			text:  fmt.Sprintf("Post %s on #%d in %s to GitHub, as %s?", plural(len(picked), "comment", "comments"), run.Number, run.Repo, m.login()),
+			ready: true,
+			run:   func() error { return PostReview(run, picked) },
+			done:  fmt.Sprintf("posted the review of #%d", run.Number),
+		}
 	}
 	return nil
 }
@@ -743,7 +901,7 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress {
 		return nil
 	}
-	if m.ask != nil {
+	if m.ask != nil || m.review != nil {
 		return nil
 	}
 	if s := m.send; s != nil {

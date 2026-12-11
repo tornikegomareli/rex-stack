@@ -1,8 +1,10 @@
 package prs
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -493,5 +495,90 @@ func TestWorktreeReusesTheOneOnTheBranch(t *testing.T) {
 	}
 	if _, _, err := Worktree(PR{Repo: "x/y", Number: 4, Branch: "fix"}, panes, "s"); err == nil {
 		t.Fatal("no clone of x/y")
+	}
+}
+
+func TestReadFindingsTakesTheLastJSONBlock(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	r := ReviewRun{Dir: "/src/my.app", Session: "abc"}
+	folder := filepath.Join(config, "projects", "-src-my-app")
+	if _, done, err := ReadFindings(r); done || err != nil {
+		t.Fatalf("no session yet: %v %v", done, err)
+	}
+	os.MkdirAll(folder, 0o755)
+	line := func(typ, text string) string {
+		b, _ := json.Marshal(map[string]any{"type": typ, "message": map[string]any{"content": []map[string]string{{"type": "text", "text": text}}}})
+		return string(b) + "\n"
+	}
+	path := filepath.Join(folder, "abc.jsonl")
+	os.WriteFile(path, []byte(line("user", "```json\n[{\"path\":\"no\"}]\n```")+line("assistant", "Reading the diff.")), 0o600)
+	if _, done, _ := ReadFindings(r); done {
+		t.Fatal("not done before a block")
+	}
+	final := "Two problems.\n\n```json\n[{\"path\":\"a.go\",\"line\":3,\"severity\":\"high\",\"body\":\"nil map\"},{\"path\":\"b.go\",\"line\":0,\"severity\":\"low\",\"body\":\"no test\"}]\n```"
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(line("assistant", "Draft:\n```json\n[]\n```") + line("assistant", final))
+	f.Close()
+	got, done, err := ReadFindings(r)
+	if err != nil || !done || len(got) != 2 || got[0].Path != "a.go" || got[0].Line != 3 || got[1].Severity != "low" {
+		t.Fatalf("%+v %v %v", got, done, err)
+	}
+}
+
+func TestCommentableLinesAreTheNewSideOfTheHunks(t *testing.T) {
+	diff := `diff --git a/a.go b/a.go
+index 1..2 100644
+--- a/a.go
++++ b/a.go
+@@ -10,4 +10,5 @@ func f() {
+ ten
+-old
++new
++added
+ thirteen
+@@ -40 +41 @@
+-x
++y
+diff --git a/gone.go b/gone.go
+--- a/gone.go
++++ /dev/null
+@@ -1 +0,0 @@
+-bye`
+	lines := commentable(diff)
+	var got []int
+	for l := range lines["a.go"] {
+		got = append(got, l)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{10, 11, 12, 13, 41}) {
+		t.Fatalf("a.go lines %v", got)
+	}
+	body := reviewBody("abc", []Finding{
+		{Path: "a.go", Line: 12, Body: "in the diff"},
+		{Path: "a.go", Line: 30, Body: "outside it"},
+		{Body: "about the whole change"},
+	}, lines)
+	comments := body["comments"].([]map[string]any)
+	if len(comments) != 1 || comments[0]["line"] != 12 || comments[0]["side"] != "RIGHT" || body["commit_id"] != "abc" || body["event"] != "COMMENT" {
+		t.Fatalf("comments %v, body %v", comments, body)
+	}
+	if body["body"] != "- `a.go:30`: outside it\n- about the whole change" {
+		t.Fatalf("text %q", body["body"])
+	}
+}
+
+func TestReviewAgentCannotWriteOrPost(t *testing.T) {
+	for _, tool := range []string{"Edit", "Write", "Bash(git push:*)", "Bash(gh:*)"} {
+		if !slices.Contains(reviewTools, tool) {
+			t.Errorf("the review agent may use %s", tool)
+		}
+	}
+	p := reviewPrompt(PR{Number: 9, Title: "T", Repo: "o/r", Branch: "b", Base: "main"}, "aaa", "bbb")
+	if !strings.Contains(p, "git diff aaa..bbb") || !strings.Contains(p, "json code block") {
+		t.Errorf("prompt:\n%s", p)
+	}
+	if id := newUUID(); !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id) {
+		t.Errorf("uuid %s", id)
 	}
 }

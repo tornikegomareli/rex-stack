@@ -94,10 +94,15 @@ func ghPath() (string, error) {
 }
 
 // gh runs the gh command and returns its output.
-func gh(args ...string) ([]byte, error) { return ghIn("", args...) }
+func gh(args ...string) ([]byte, error) { return ghRun("", nil, args...) }
 
 // ghIn runs gh in the folder dir.
-func ghIn(dir string, args ...string) ([]byte, error) {
+func ghIn(dir string, args ...string) ([]byte, error) { return ghRun(dir, nil, args...) }
+
+// ghInput runs gh with input on its stdin.
+func ghInput(input []byte, args ...string) ([]byte, error) { return ghRun("", input, args...) }
+
+func ghRun(dir string, input []byte, args ...string) ([]byte, error) {
 	bin, err := ghPath()
 	if err != nil {
 		return nil, err
@@ -105,6 +110,9 @@ func ghIn(dir string, args ...string) ([]byte, error) {
 	var out, errb bytes.Buffer
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errb.String())

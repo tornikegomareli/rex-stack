@@ -90,6 +90,9 @@ func (m *model) View() string {
 	if m.ask != nil {
 		return m.askView()
 	}
+	if m.review != nil {
+		return m.reviewView()
+	}
 	if m.send != nil {
 		return m.sendView()
 	}
@@ -281,6 +284,19 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 			line = append(line, seg{"shell " + o.Folder(), t.faint, false})
 		}
 	}
+	// An agent's review comes early, so a long line does not cut it off.
+	if rs := m.reviews[p.Key()]; rs != nil {
+		switch {
+		case rs.run.Posted:
+			line = append(line, dot, seg{"review posted", t.faint, false})
+		case rs.err != nil:
+			line = append(line, dot, seg{"review failed", t.red, false})
+		case rs.done:
+			line = append(line, dot, seg{plural(len(rs.findings), "finding", "findings"), t.violet, true})
+		default:
+			line = append(line, dot, seg{"reviewing", t.accent, false})
+		}
+	}
 	if p.Asked && m.tab != allTab {
 		line = append(line, dot, seg{"review requested", t.yellow, false})
 	}
@@ -353,6 +369,74 @@ func (m *model) stateColor(state string) lipgloss.Color {
 		return m.th.red
 	}
 	return m.th.violet
+}
+
+// reviewView shows a review's findings, to pick the ones to post.
+func (m *model) reviewView() string {
+	t, r := m.th, m.review
+	rs := m.reviews[r.key]
+	picked := 0
+	for _, ok := range r.picked {
+		if ok {
+			picked++
+		}
+	}
+	out := []string{
+		m.row("", []seg{{fmt.Sprintf(" Review of #%d", rs.run.Number), t.fg, true}}, []seg{{short(rs.run.Repo) + " ", t.faint, false}}),
+		m.row("", []seg{{fmt.Sprintf(" %s, %d picked", plural(len(rs.findings), "finding", "findings"), picked), t.dim, false}}, nil),
+		m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil),
+	}
+	var body []string
+	at := 0 // the line where the cursor's finding starts
+	for i, f := range rs.findings {
+		if i == r.cur {
+			at = len(body)
+		}
+		var bg lipgloss.Color
+		if i == r.cur {
+			bg = t.sel
+		}
+		box := seg{"[ ] ", t.faint, false}
+		if r.picked[i] {
+			box = seg{"[x] ", t.accent, true}
+		}
+		sev := seg{fmt.Sprintf("%-7s", f.Severity), t.dim, false}
+		switch f.Severity {
+		case "high":
+			sev.c = t.red
+		case "medium":
+			sev.c = t.yellow
+		}
+		where := f.Path
+		if f.Line > 0 {
+			where += fmt.Sprintf(":%d", f.Line)
+		}
+		body = append(body, m.row(bg, []seg{{s: " "}, box, sev, {where, t.fg, false}}, nil))
+		for _, l := range wrap(f.Body, m.w-6) {
+			body = append(body, m.row(bg, []seg{{"     " + l, t.dim, false}}, nil))
+		}
+		body = append(body, "")
+	}
+	if len(rs.findings) == 0 {
+		body = []string{m.row("", []seg{{" The agent found nothing to fix.", t.dim, false}}, nil)}
+	}
+	h := max(1, m.h-len(out)-2)
+	top := max(0, min(at-h/3, len(body)-h))
+	for i := range h {
+		if top+i < len(body) {
+			out = append(out, body[top+i])
+		} else {
+			out = append(out, "")
+		}
+	}
+	out = append(out, m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil))
+	keys := [][2]string{{"space", "pick"}, {"a", "all"}}
+	if picked > 0 {
+		keys = append(keys, [2]string{"p", "post"})
+	}
+	keys = append(keys, [][2]string{{"n", "new review"}, {"esc", "back"}}...)
+	out = append(out, m.keys(keys))
+	return strings.Join(out, "\n")
 }
 
 // askView shows a question that waits for y.
