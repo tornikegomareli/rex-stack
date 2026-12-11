@@ -432,3 +432,35 @@ func TestAConflictIsFeedback(t *testing.T) {
 		t.Errorf("message:\n%s", msg)
 	}
 }
+
+func TestPlanMerge(t *testing.T) {
+	pr := PR{Repo: "o/r", Number: 5, Base: "main"}
+	cases := []struct {
+		st      MergeState
+		args    string // the gh command, or the start of the error
+		warning bool
+	}{
+		{MergeState{Method: "SQUASH", Status: "CLEAN"}, "pr merge 5 -R o/r --squash", false},
+		{MergeState{Method: "REBASE", Status: "UNSTABLE"}, "pr merge 5 -R o/r --rebase", true},
+		{MergeState{Method: "MERGE", Status: "BLOCKED", AutoAllowed: true, CanAuto: true}, "pr merge 5 -R o/r --merge --auto", false},
+		{MergeState{Method: "MERGE", Status: "BLOCKED"}, "error: #5 waits for required checks", false},
+		{MergeState{Status: "CLEAN", AutoOn: true}, "pr merge 5 -R o/r --disable-auto", false},
+		{MergeState{Status: "CLEAN", Draft: true}, "error: #5 is a draft", false},
+		{MergeState{Status: "DIRTY"}, "error: #5 conflicts with main", false},
+		{MergeState{Status: "BEHIND"}, "error: #5 must be up to date", false},
+		{MergeState{Status: "UNKNOWN"}, "error: GitHub is still checking", false},
+	}
+	for _, c := range cases {
+		plan, err := PlanMerge(pr, c.st)
+		got := strings.Join(plan.Args, " ")
+		if err != nil {
+			got = "error: " + err.Error()
+		}
+		if !strings.HasPrefix(got, c.args) || (plan.Warn != "") != c.warning {
+			t.Errorf("%+v: %q, warn %q; want %q", c.st, got, plan.Warn, c.args)
+		}
+		if err == nil && plan.Ask == "" {
+			t.Errorf("%+v: no question", c.st)
+		}
+	}
+}

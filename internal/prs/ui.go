@@ -119,6 +119,20 @@ type model struct {
 	saidAt time.Time
 
 	send *sending
+	ask  *asking
+}
+
+// asking is a question that waits for y before anything goes to GitHub or
+// changes files. It reads what it needs first.
+type asking struct {
+	title string
+	text  string // the question, or what is being read
+	warn  string
+	err   error // why it can't be done
+	run   func() error
+	done  string // what to say after
+	ready bool
+	busy  bool
 }
 
 // sending is the screen that shows what goes to an agent, and where, before
@@ -183,6 +197,15 @@ type (
 	doneMsg struct {
 		text string
 		err  error
+	}
+	askReadyMsg struct {
+		title, text, warn, done string
+		run                     func() error
+		err                     error
+	}
+	askDoneMsg struct {
+		title, done string
+		err         error
 	}
 )
 
@@ -326,7 +349,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.text != "" {
 			m.say(m.th.dim, msg.text)
 		}
+	case askReadyMsg:
+		if a := m.ask; a != nil && a.title == msg.title {
+			a.ready, a.text, a.warn, a.done, a.run, a.err = true, msg.text, msg.warn, msg.done, msg.run, msg.err
+		}
+	case askDoneMsg:
+		if a := m.ask; a != nil && a.title == msg.title {
+			a.busy = false
+			if msg.err != nil {
+				a.err = msg.err
+				break
+			}
+			m.ask = nil
+			m.say(m.th.green, msg.done)
+			m.tried, m.allTried = time.Time{}, time.Time{} // read GitHub again now
+			return m, m.reads()
+		}
 	case tea.KeyMsg:
+		if m.ask != nil {
+			return m, m.askKey(msg)
+		}
 		if m.send != nil {
 			return m, m.sendKey(msg)
 		}
@@ -557,6 +599,44 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if it != nil {
 			return m.startSend(*it)
 		}
+	case "m":
+		if it != nil && it.pr != nil {
+			return m.startMerge(*it.pr)
+		}
+	}
+	return nil
+}
+
+// startMerge reads how the pull request can merge, and asks first.
+func (m *model) startMerge(pr PR) tea.Cmd {
+	title := fmt.Sprintf("Merge #%d", pr.Number)
+	m.ask = &asking{title: title, text: fmt.Sprintf("Reading how #%d can merge…", pr.Number)}
+	return func() tea.Msg {
+		st, err := ReadMergeState(pr)
+		if err != nil {
+			return askReadyMsg{title: title, err: err}
+		}
+		plan, err := PlanMerge(pr, st)
+		return askReadyMsg{title: title, text: plan.Ask, warn: plan.Warn, done: plan.Done, run: plan.Run, err: err}
+	}
+}
+
+func (m *model) askKey(msg tea.KeyMsg) tea.Cmd {
+	a := m.ask
+	switch msg.String() {
+	case "ctrl+c":
+		return tea.Quit
+	case "esc", "n", "q":
+		if !a.busy {
+			m.ask = nil
+		}
+	case "y":
+		if !a.ready || a.err != nil || a.busy || a.run == nil {
+			return nil
+		}
+		a.busy = true
+		title, run, done := a.title, a.run, a.done
+		return func() tea.Msg { return askDoneMsg{title: title, done: done, err: run()} }
 	}
 	return nil
 }
@@ -634,6 +714,9 @@ func spans(labels []string, sep int) [][2]int {
 
 func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress {
+		return nil
+	}
+	if m.ask != nil {
 		return nil
 	}
 	if s := m.send; s != nil {

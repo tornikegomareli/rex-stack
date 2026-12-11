@@ -87,6 +87,9 @@ func (m *model) View() string {
 	if m.w == 0 || m.h == 0 {
 		return ""
 	}
+	if m.ask != nil {
+		return m.askView()
+	}
 	if m.send != nil {
 		return m.sendView()
 	}
@@ -350,6 +353,45 @@ func (m *model) stateColor(state string) lipgloss.Color {
 		return m.th.red
 	}
 	return m.th.violet
+}
+
+// askView shows a question that waits for y.
+func (m *model) askView() string {
+	t, a := m.th, m.ask
+	out := []string{
+		m.row("", []seg{{" " + a.title, t.fg, true}}, nil),
+		m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil),
+		"",
+	}
+	col := t.fg
+	if !a.ready {
+		col = t.dim
+	}
+	text := a.text
+	if a.err != nil {
+		text, col = a.err.Error(), t.red
+	}
+	for _, l := range wrap(text, m.w-2) {
+		out = append(out, m.row("", []seg{{" " + l, col, false}}, nil))
+	}
+	if a.warn != "" && a.err == nil {
+		out = append(out, "")
+		for _, l := range wrap(a.warn, m.w-2) {
+			out = append(out, m.row("", []seg{{" " + l, t.yellow, false}}, nil))
+		}
+	}
+	for len(out) < m.h-1 {
+		out = append(out, "")
+	}
+	switch {
+	case a.busy:
+		out = append(out, m.row("", []seg{{" working…", t.dim, false}}, nil))
+	case a.ready && a.err == nil:
+		out = append(out, m.keys([][2]string{{"y", "yes"}, {"esc", "cancel"}}))
+	default:
+		out = append(out, m.keys([][2]string{{"esc", "back"}}))
+	}
+	return strings.Join(out[:m.h], "\n")
 }
 
 // sendView shows what goes to the agent, and where.
