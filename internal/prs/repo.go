@@ -20,6 +20,7 @@ type RepoView struct {
 	Login      string    `json:"login"`
 	PRs        []PR      `json:"prs"`
 	Issues     []Issue   `json:"issues"`
+	Merged     []Merged  `json:"merged"` // the last that merged
 	PRTotal    int       `json:"pr_total"`
 	IssueTotal int       `json:"issue_total"`
 	At         time.Time `json:"at"`
@@ -44,6 +45,13 @@ func FetchRepo(repo string) (RepoView, error) {
 			PullRequests  struct {
 				TotalCount int
 				Nodes      []prNode
+			}
+			Merged struct {
+				Nodes []struct {
+					Number                         int
+					Title, HeadRefName, HeadRefOid string
+					MergedAt                       time.Time
+				}
 			}
 		}
 	}
@@ -71,7 +79,8 @@ func FetchRepo(repo string) (RepoView, error) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		errs[0] = graphql(`query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) {
-  nameWithOwner pullRequests(`+newest+`) { totalCount nodes { ...pr } } } }`+prFields, vars, &prs)
+  nameWithOwner pullRequests(`+newest+`) { totalCount nodes { ...pr } }
+  merged: pullRequests(states: MERGED, first: 30, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { number title headRefName headRefOid mergedAt } } } }`+prFields, vars, &prs)
 	})
 	wg.Go(func() {
 		errs[1] = graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(`+newest+`) {
@@ -102,6 +111,9 @@ func FetchRepo(repo string) (RepoView, error) {
 		p := n.pr()
 		p.Asked = slices.Contains(requested, p.Number)
 		v.PRs = append(v.PRs, p)
+	}
+	for _, n := range r.Merged.Nodes {
+		v.Merged = append(v.Merged, Merged{Number: n.Number, Title: n.Title, Branch: n.HeadRefName, Head: n.HeadRefOid, At: n.MergedAt})
 	}
 	for _, n := range issues.Repository.Issues.Nodes {
 		is := Issue{Repo: r.NameWithOwner, Number: n.Number, Title: n.Title, URL: n.URL, Author: n.Author.name(),

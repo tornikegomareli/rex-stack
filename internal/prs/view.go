@@ -93,6 +93,9 @@ func (m *model) View() string {
 	if m.review != nil {
 		return m.reviewView()
 	}
+	if m.cleanup != nil {
+		return m.cleanupView()
+	}
 	if m.send != nil {
 		return m.sendView()
 	}
@@ -144,7 +147,11 @@ func (m *model) View() string {
 				chips = append(chips, seg{label, t.faint, false})
 			}
 		}
-		out = append(out, m.row("", chips, nil))
+		var hint []seg
+		if n := m.cleanable(); n > 0 && m.tab == prTab {
+			hint = []seg{{"x", t.yellow, true}, {fmt.Sprintf(" cleans up %d merged ", n), t.yellow, false}}
+		}
+		out = append(out, m.row("", chips, hint))
 	}
 
 	body := m.listLines()
@@ -436,6 +443,58 @@ func (m *model) reviewView() string {
 	}
 	keys = append(keys, [][2]string{{"n", "new review"}, {"esc", "back"}}...)
 	out = append(out, m.keys(keys))
+	return strings.Join(out, "\n")
+}
+
+// cleanupView lists what merged pull requests left, and what goes.
+func (m *model) cleanupView() string {
+	t, c := m.th, m.cleanup
+	n := 0
+	for _, ok := range c.picked {
+		if ok {
+			n++
+		}
+	}
+	out := []string{
+		m.row("", []seg{{" Clean up merged pull requests", t.fg, true}}, []seg{{short(m.view.Repo) + " ", t.faint, false}}),
+		m.row("", []seg{{" Closes their panes, removes their worktrees, deletes their branches.", t.dim, false}}, nil),
+		m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil),
+	}
+	for i, l := range m.leftovers {
+		var bg lipgloss.Color
+		if i == c.cur {
+			bg = t.sel
+		}
+		box := seg{"[ ] ", t.faint, false}
+		if c.picked[i] {
+			box = seg{"[x] ", t.accent, true}
+		}
+		if l.Why != "" {
+			box = seg{" –  ", t.faint, false}
+		}
+		out = append(out, m.row(bg, []seg{{s: " "}, box, {fmt.Sprintf("#%d ", l.PR.Number), t.dim, false}, {l.PR.Title, t.fg, false}}, nil))
+		for _, line := range wrap(l.What(), m.w-6) {
+			out = append(out, m.row(bg, []seg{{"     " + line, t.dim, false}}, nil))
+		}
+		if l.Why != "" {
+			for _, line := range wrap("stays: "+l.Why, m.w-6) {
+				out = append(out, m.row(bg, []seg{{"     " + line, t.yellow, false}}, nil))
+			}
+		}
+	}
+	for len(out) < m.h-2 {
+		out = append(out, "")
+	}
+	out = out[:max(0, m.h-2)]
+	out = append(out, m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil))
+	switch {
+	case c.busy:
+		out = append(out, m.row("", []seg{{" cleaning up…", t.dim, false}}, nil))
+	case n > 0:
+		out = append(out, m.keys([][2]string{{"enter", fmt.Sprintf("clean up %d", n)}, {"space", "pick"}, {"esc", "back"}}))
+	default:
+		out = append(out, m.keys([][2]string{{"space", "pick"}, {"esc", "back"}}))
+	}
 	return strings.Join(out, "\n")
 }
 

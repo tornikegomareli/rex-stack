@@ -582,3 +582,92 @@ func TestReviewAgentCannotWriteOrPost(t *testing.T) {
 		t.Errorf("uuid %s", id)
 	}
 }
+
+func TestLeftoversAndCleanup(t *testing.T) {
+	root := t.TempDir()
+	clone := filepath.Join(root, "clone")
+	os.MkdirAll(clone, 0o755)
+	run := func(dir string, args ...string) string {
+		out, err := git(dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	commit := func(dir, msg string) string {
+		run(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+		return run(dir, "rev-parse", "HEAD")
+	}
+	run(clone, "init", "-q", "-b", "main")
+	commit(clone, "base")
+	run(clone, "remote", "add", "origin", "https://github.com/o/r.git")
+	run(clone, "branch", "plain")
+	plain := run(clone, "rev-parse", "plain")
+	run(clone, "branch", "extra")
+	extraMerged := run(clone, "rev-parse", "extra")
+	wtPath := filepath.Join(root, "wt")
+	run(clone, "worktree", "add", "-q", "-b", "inwt", wtPath)
+	inwt := commit(wtPath, "work")
+	dirtyPath := filepath.Join(root, "dirty")
+	run(clone, "worktree", "add", "-q", "-b", "dirty", dirtyPath)
+	dirty := run(dirtyPath, "rev-parse", "HEAD")
+	os.WriteFile(filepath.Join(dirtyPath, "notes.txt"), []byte("mine"), 0o600)
+	run(clone, "checkout", "-q", "-b", "here")
+	here := run(clone, "rev-parse", "HEAD")
+	run(clone, "checkout", "-q", "extra")
+	commit(clone, "not merged")
+	run(clone, "checkout", "-q", "here")
+
+	wtReal, _ := filepath.EvalSymlinks(wtPath)
+	panes := []Pane{
+		{Block: "main", Cwd: clone, remote: map[string]string{"o/r": "origin"}},
+		{Block: "wt-shell", Cwd: wtReal, Argv0: "-zsh", remote: map[string]string{"o/r": "origin"}},
+	}
+	merged := []Merged{
+		{Number: 1, Branch: "plain", Head: plain},
+		{Number: 2, Branch: "extra", Head: extraMerged},
+		{Number: 3, Branch: "inwt", Head: inwt},
+		{Number: 4, Branch: "here", Head: here},
+		{Number: 5, Branch: "dirty", Head: dirty},
+		{Number: 6, Branch: "gone", Head: "abc"},
+	}
+	got := map[int]Leftover{}
+	for _, l := range Leftovers("O/R", merged, panes) {
+		got[l.PR.Number] = l
+	}
+	if len(got) != 5 {
+		t.Fatalf("leftovers: %v", got)
+	}
+	if l := got[2]; l.Why != "the branch has commits that did not merge" {
+		t.Errorf("extra: %q", l.Why)
+	}
+	if l := got[4]; !strings.Contains(l.Why, "is checked out in") {
+		t.Errorf("here: %q", l.Why)
+	}
+	if l := got[3]; l.Why != "" || l.Worktree == "" || len(l.Panes) != 1 || l.Panes[0].Block != "wt-shell" {
+		t.Errorf("inwt: %+v", l)
+	}
+	l3 := got[3]
+	l3.Panes = nil // closing a pane needs Rex
+	text, err := CleanAll([]Leftover{got[1], l3, got[5], got[2]})
+	if text != "cleaned up #1, #3" || err == nil || !strings.Contains(err.Error(), "#5:") || !strings.Contains(err.Error(), "#2: the branch has commits") {
+		t.Fatalf("%q %v", text, err)
+	}
+	branches := run(clone, "for-each-ref", "refs/heads", "--format=%(refname:short)")
+	for _, b := range []string{"plain", "inwt"} {
+		if slices.Contains(strings.Split(branches, "\n"), b) {
+			t.Errorf("%s is still there", b)
+		}
+	}
+	for _, b := range []string{"extra", "here", "dirty", "main"} {
+		if !slices.Contains(strings.Split(branches, "\n"), b) {
+			t.Errorf("%s is gone", b)
+		}
+	}
+	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
+		t.Error("the clean worktree is still there")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dirtyPath, "notes.txt")); string(b) != "mine" {
+		t.Error("the worktree with changes lost them")
+	}
+}

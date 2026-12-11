@@ -125,6 +125,27 @@ type model struct {
 	reviews   map[string]*reviewState // agent reviews, by pull request
 	reviewsAt time.Time
 	review    *reviewScreen
+
+	leftovers []Leftover // what merged pull requests left in the clones
+	cleanup   *cleanupScreen
+}
+
+// cleanupScreen lists what merged pull requests left, to pick what goes.
+type cleanupScreen struct {
+	picked []bool
+	cur    int
+	busy   bool
+}
+
+// cleanable counts the leftovers that can go.
+func (m *model) cleanable() int {
+	n := 0
+	for _, l := range m.leftovers {
+		if l.Why == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // reviewState is an agent's review of a pull request, and what it found.
@@ -232,7 +253,25 @@ type (
 		run ReviewRun
 		err error
 	}
+	leftoversMsg struct {
+		repo string
+		list []Leftover
+	}
+	cleanedMsg struct {
+		text string
+		err  error
+	}
 )
+
+// findLeftovers looks for what the repository's merged pull requests left.
+func (m *model) findLeftovers() tea.Cmd {
+	repo, merged, panes := m.repo, m.view.Merged, m.panes
+	if repo == "" || len(merged) == 0 || len(panes) == 0 {
+		m.leftovers = nil
+		return nil
+	}
+	return func() tea.Msg { return leftoversMsg{repo, Leftovers(repo, merged, panes)} }
+}
 
 func fetchAll() tea.Msg {
 	in, err := Fetch()
@@ -338,6 +377,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.say(m.kindColor(c.Kind), c.Text)
 		}
 		m.build()
+		return m, m.findLeftovers()
+	case leftoversMsg:
+		if msg.repo == m.repo && m.cleanup == nil {
+			m.leftovers = msg.list
+		}
+	case cleanedMsg:
+		m.cleanup = nil
+		if msg.err != nil {
+			m.say(m.th.red, strings.TrimPrefix(msg.text+"; ", "; ")+msg.err.Error())
+		} else {
+			m.say(m.th.green, msg.text)
+		}
+		return m, tea.Batch(readPanes, m.findLeftovers())
 	case fetchedMsg:
 		m.allLoading = false
 		if msg.err != nil {
@@ -348,10 +400,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		Save(msg.in)
 		m.build()
 	case panesMsg:
+		first := m.panes == nil
 		m.panesBusy, m.panesAt = false, time.Now()
 		if msg.err == nil {
 			m.panes = msg.panes
 			m.build()
+			if first {
+				return m, m.findLeftovers()
+			}
 		}
 	case gatheredMsg:
 		if s := m.send; s != nil && s.key == msg.key {
@@ -405,6 +461,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.review != nil {
 			return m, m.reviewKey(msg)
+		}
+		if m.cleanup != nil {
+			return m, m.cleanupKey(msg)
 		}
 		if m.send != nil {
 			return m, m.sendKey(msg)
@@ -647,6 +706,49 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 	case "R":
 		if it != nil && it.pr != nil {
 			return m.startReview(*it.pr, false)
+		}
+	case "x":
+		if len(m.leftovers) > 0 {
+			m.cleanup = &cleanupScreen{picked: make([]bool, len(m.leftovers))}
+			for i, l := range m.leftovers {
+				m.cleanup.picked[i] = l.Why == ""
+			}
+		}
+	}
+	return nil
+}
+
+func (m *model) cleanupKey(msg tea.KeyMsg) tea.Cmd {
+	c := m.cleanup
+	switch msg.String() {
+	case "ctrl+c":
+		return tea.Quit
+	case "esc", "q":
+		if !c.busy {
+			m.cleanup = nil
+		}
+	case "j", "down":
+		c.cur = min(c.cur+1, len(m.leftovers)-1)
+	case "k", "up":
+		c.cur = max(c.cur-1, 0)
+	case " ":
+		if m.leftovers[c.cur].Why == "" {
+			c.picked[c.cur] = !c.picked[c.cur]
+		}
+	case "enter":
+		var list []Leftover
+		for i, ok := range c.picked {
+			if ok {
+				list = append(list, m.leftovers[i])
+			}
+		}
+		if len(list) == 0 || c.busy {
+			return nil
+		}
+		c.busy = true
+		return func() tea.Msg {
+			text, err := CleanAll(list)
+			return cleanedMsg{text, err}
 		}
 	}
 	return nil
@@ -901,7 +1003,7 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action != tea.MouseActionPress {
 		return nil
 	}
-	if m.ask != nil || m.review != nil {
+	if m.ask != nil || m.review != nil || m.cleanup != nil {
 		return nil
 	}
 	if s := m.send; s != nil {
