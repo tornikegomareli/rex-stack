@@ -182,3 +182,57 @@ func Split(session, anchor, label string, command []string, focus bool) (string,
 func Close(session, block string) {
 	_ = Call(session, "block.close", map[string]any{"session_id": session, "block_id": block}, nil)
 }
+
+// SplitShell opens a pane to the right of a block, in the folder dir, and
+// returns the new block. The command runs as the person's terminals run it:
+// through their shell, with its startup files. With no command, the pane
+// runs their shell.
+func SplitShell(session, anchor, label, dir string, command []string, focus bool) (string, error) {
+	options := map[string]any{"cwd": dir}
+	if command != nil {
+		// Without a command, the pane runs the shell, which reads its files.
+		options["command"], options["interactive"] = command, true
+	}
+	var res struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	err := Call(session, "session.new_split", map[string]any{
+		"session_id": session,
+		"anchor_id":  anchor,
+		"direction":  "horizontal",
+		"side":       "after",
+		"ratio":      0.5,
+		"focus":      focus,
+		"layout": map[string]any{"block": map[string]any{
+			"flavor":  Shell,
+			"label":   label,
+			"options": options,
+		}},
+	}, &res)
+	if err != nil {
+		return "", err
+	}
+	if len(res.BlockIDs) == 0 {
+		return "", errors.New("session.new_split made no block")
+	}
+	return res.BlockIDs[0], nil
+}
+
+// Focus focuses a block, and makes its window the active one.
+func Focus(session, block string) error {
+	return Call(session, "session.focus_block", map[string]any{"session_id": session, "block_id": block}, nil)
+}
+
+// Part is one piece of input for a terminal: text typed as is, a paste, or a
+// key such as enter.
+type Part struct {
+	Text  string `json:"text,omitempty"`
+	Paste string `json:"paste,omitempty"`
+	Key   string `json:"key,omitempty"`
+}
+
+// Input sends parts to a terminal in one write, so nothing the person types
+// lands between them. A paste followed by enter submits the text.
+func Input(session, block string, parts ...Part) error {
+	return Call(session, Terminal+".input", map[string]any{"block_id": block, "args": map[string]any{"parts": parts}}, nil)
+}
