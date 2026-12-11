@@ -182,3 +182,17 @@ func Split(session, anchor, label string, command []string, focus bool) (string,
 func Close(session, block string) {
 	_ = Call(session, "block.close", map[string]any{"session_id": session, "block_id": block}, nil)
 }
+
+// Part is one piece of input for a terminal: text typed as is, a paste, or a
+// key such as enter.
+type Part struct {
+	Text  string `json:"text,omitempty"`
+	Paste string `json:"paste,omitempty"`
+	Key   string `json:"key,omitempty"`
+}
+
+// Input sends parts to a terminal in one write, so nothing the person types
+// lands between them. A paste followed by enter submits the text.
+func Input(session, block string, parts ...Part) error {
+	return Call(session, Terminal+".input", map[string]any{"block_id": block, "args": map[string]any{"parts": parts}}, nil)
+}

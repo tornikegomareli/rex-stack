@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, send pull request reviews to the agent that wrote the code, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -12,7 +12,7 @@ Review Claude Code's edits, save a checkpoint after every agent turn, save panes
 rexd install tornikegomareli/rex-stack
 ```
 
-[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. Agent-made TUIs also need Node.js 24 or later.
+[rexd](https://github.com/tornikegomareli/rexd) builds a small Go helper, so you need Go and the Xcode command line tools. The pull request inbox needs the [GitHub CLI](https://cli.github.com), logged in with `gh auth login`. Agent-made TUIs also need Node.js 24 or later.
 
 ## Keys
 
@@ -29,8 +29,9 @@ rexd set tornikegomareli.rex-stack leader=ctrl+p
 | Browse files | `ctrl+alt+shift+e` | leader `e` |
 | Snapshots | `ctrl+alt+shift+s` | leader `i` |
 | Agent monitor | `ctrl+alt+shift+m` | leader `m` |
+| Pull requests | `ctrl+alt+shift+o` | leader `o` |
 
-Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files" or "monitor".
+Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files", "monitor" or "pull requests".
 
 ## Review Claude Code's edits
 
@@ -115,6 +116,29 @@ The title shows the most urgent state at the right: memory pressure, agents that
 
 The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It takes the background and text color from your Rex theme, and its own hues for the rest: one for each total, and one for each of the six busiest agents, so a theme in one hue still shows them apart. It writes only the cells that change, in one synchronized update a frame.
 
+## Pull requests
+
+`ctrl+alt+shift+o` opens your open pull requests in a pane on the right, and those that ask for your review. Each one shows its checks, its review, its open review threads and the pane that works on its branch. A pane works on a pull request when its folder is a clone of the repository and is on the pull request's branch. Those pull requests come first.
+
+| | Keys |
+| --- | --- |
+| Open the diff | `enter` `d` |
+| Send the feedback to the agent | `s` |
+| Open on GitHub | `o` |
+| Filter by title, repository, branch or number | `/` |
+| Read GitHub now | `r` |
+
+`s` collects what the pull request asks to fix: the checks that failed, with the end of each GitHub Actions log, the review threads not resolved, the reviews that request changes, and the comments since the last commit. It shows all of it, and where it goes, before anything is sent. `n` adds a note of your own, and `enter` sends it.
+
+- **An agent runs in the pane.** The feedback goes in as a paste. An agent that is busy gets it when its turn ends. An agent that waits for your answer, such as a permission, gets nothing until you answer it.
+- **The pane shows a shell.** Claude Code starts there with the feedback. If a Claude Code session in that folder ended on the branch, it resumes that session.
+
+Comments come from anyone who can comment on the pull request, and an agent may act on what they say. Read them before you send.
+
+The diff opens in a floating pane, in the same view as the review and the checkpoints, from a clone that a pane has open. If the clone lacks the commits, they are fetched without changing a branch. Without a clone, the diff opens on GitHub.
+
+The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once.
+
 ## Resume Claude Code sessions
 
 When Rex stops, such as when the computer restarts, the Claude Code sessions in its panes end. Rex brings the panes back, as plain shells. rex-stack then runs `claude --resume` in each pane that had a session, with that pane's own session, in its folder and logged in to the same account. `claude --continue` can't do this: it picks the newest session in a folder, so two panes in one folder get the same one.
@@ -151,7 +175,7 @@ rexd set tornikegomareli.rex-stack snapshot_mask='my-name another-word'
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ide`, `checkpoints`, `snapshot`, `files`, `monitor`, `resume` | `true` | Set one to `false` to turn that part off |
+| `ide`, `checkpoints`, `snapshot`, `files`, `monitor`, `prs`, `resume` | `true` | Set one to `false` to turn that part off |
 | `leader` | | A key, such as `ctrl+p`, that comes before each part's letter |
 | `review_all` | `true` | Ask before every edit in the review pane |
 | `snapshot_dir` | where macOS saves screenshots | Where snapshots go |

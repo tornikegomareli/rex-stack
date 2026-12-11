@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/tornikegomareli/rex-stack/internal/checkpoint"
 	"github.com/tornikegomareli/rex-stack/internal/diffview"
 	"github.com/tornikegomareli/rex-stack/internal/ide"
 	"github.com/tornikegomareli/rex-stack/internal/monitor"
+	"github.com/tornikegomareli/rex-stack/internal/prs"
 	"github.com/tornikegomareli/rex-stack/internal/resume"
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 	"github.com/tornikegomareli/rex-stack/internal/snapshot"
@@ -29,6 +31,8 @@ const usage = `usage:
   rexstack snapshot --block B [--title T] [--mask REGEX]... [--out DIR] [--no-copy]
   rexstack tree [--dir DIR]                  show a file tree that opens files in nvim
   rexstack monitor [--pane BLOCK]            show what each agent in Rex uses of the machine
+  rexstack prs                               show your pull requests and the panes whose agents work on them
+  rexstack prs diff --dir D [--remote R] REPO NUMBER
   rexstack pause                             keep the Rex app from moving the next pane for a second
   rexstack sessions setup                    add the hooks that let Claude Code sessions resume after Rex restarts
   rexstack sessions hook                     record a pane's session (Claude Code runs this)
@@ -72,6 +76,10 @@ func main() {
 		pane := fs.String("pane", "", "the pane whose agent starts open")
 		fs.Parse(os.Args[2:])
 		if err := monitor.Run(monitor.Options{Pane: *pane, Self: os.Getenv("REX_BLOCK")}); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
+	case "prs":
+		if err := prsCmd(os.Args[2:]); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
 	case "pause":
@@ -163,6 +171,24 @@ func tuiCmd(args []string) error {
 	}
 	exit(2, usage)
 	return nil
+}
+
+func prsCmd(args []string) error {
+	if len(args) == 0 {
+		return prs.Run(prs.Options{Self: os.Getenv("REX_BLOCK")})
+	}
+	if args[0] != "diff" {
+		exit(2, usage)
+	}
+	fs := flag.NewFlagSet("prs diff", flag.ExitOnError)
+	dir := fs.String("dir", ".", "a clone of the repository")
+	remote := fs.String("remote", "origin", "the remote of the repository on GitHub")
+	fs.Parse(args[1:])
+	number, err := strconv.Atoi(fs.Arg(1))
+	if fs.NArg() != 2 || err != nil {
+		exit(2, usage)
+	}
+	return prs.Diff(*dir, *remote, fs.Arg(0), number)
 }
 
 func exit(code int, msg string) {

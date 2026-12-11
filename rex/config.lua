@@ -1,5 +1,5 @@
--- rex-stack: a Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree
--- and an agent monitor.
+-- rex-stack: a Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree,
+-- an agent monitor and a pull request inbox.
 -- Each part can be turned off, as in `rexd set tornikegomareli.rex-stack snapshot=false`.
 
 local plugin = rexd.plugin
@@ -234,6 +234,23 @@ if opts.monitor ~= false then
     end,
   }
   bind("m", "ctrl+alt+shift+m", "rexstack_monitor")
+end
+
+-- Pull requests: yours and those that ask for your review, with the pane
+-- whose agent works on each branch, in a pane on the right. A pull request's
+-- review comments and failing checks go to that agent with one key.
+if opts.prs ~= false then
+  rex.action{
+    name = "rexstack_prs",
+    title = "Pull Requests: Toggle Inbox",
+    description = "Show your pull requests with the agent that works on each, open their diffs, and send their reviews and failing checks to that agent.",
+    category = "rex-stack",
+    keywords = "pull requests pr github review comments checks ci actions failing inbox octo gh diff agent feedback",
+    run = function(ctx)
+      return side_pane(ctx, "prs", "after", 72, { BIN, "prs" })
+    end,
+  }
+  bind("o", "ctrl+alt+shift+o", "rexstack_prs")
 end
 
 -- Snapshots: the focused pane as a PNG, with emails and tokens masked.
