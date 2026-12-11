@@ -20,7 +20,8 @@ func TestRepoOf(t *testing.T) {
 		"/Users/me/src/repo":                            "",
 		"https://github.com":                            "",
 		"git@github.com:only-owner":                     "",
-		"https://example.com/group/sub/project.git":     "sub/project",
+		"https://example.com/group/sub/project.git":     "", // not GitHub
+		"git@gitlab.com:a/b.git":                        "",
 		"  git@github.com:a/b.git  ":                    "a/b",
 	}
 	for url, want := range cases {
@@ -189,6 +190,80 @@ func TestLastSessionFindsTheNewestOnTheBranch(t *testing.T) {
 	}
 }
 
+func TestCommandStartsWithTheAccount(t *testing.T) {
+	got := (Target{Account: "/Users/me/.claude-work"}).command("/f.md")
+	if want := `CLAUDE_SECURESTORAGE_CONFIG_DIR='/Users/me/.claude-work' claude "$(cat '/f.md')"`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	argv := Target{New: true, Worktree: "issue-7", Account: "/acct"}.argv("fix it")
+	if want := []string{"/usr/bin/env", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/acct", "claude", "--worktree=issue-7", "fix it"}; !slices.Equal(argv, want) {
+		t.Errorf("argv %q", argv)
+	}
+	if argv := (Target{New: true, Worktree: "issue-7"}).argv("x"); !slices.Equal(argv, []string{"claude", "--worktree=issue-7", "x"}) {
+		t.Errorf("without an account: %q", argv)
+	}
+}
+
+func TestIssueTargetsPutFreeAgentsFirst(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // no recorded accounts
+	is := Issue{Repo: "Org/App", Number: 7}
+	panes := []Pane{
+		pane("shell", "main", "-zsh", "", "", "", "org/app"),
+		pane("busy", "fix", "claude", "claude-code", "working", "2026-03-01T00:00:00Z", "org/app"),
+		pane("asking", "fix", "claude", "claude-code", "blocked", "2026-03-01T00:00:00Z", "org/app"),
+		pane("idle-old", "main", "claude", "claude-code", "idle", "2026-01-01T00:00:00Z", "org/app"),
+		pane("idle-new", "x", "codex", "codex", "done", "2026-02-01T00:00:00Z", "org/app"),
+		pane("elsewhere", "main", "claude", "claude-code", "idle", "2026-04-01T00:00:00Z", "org/other"),
+	}
+	got, err := issueTargets(is, panes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tg := range got {
+		n := tg.Pane.Block
+		if tg.New {
+			n = "new beside " + n + " in " + tg.Worktree
+		}
+		names = append(names, n)
+	}
+	if want := []string{"idle-new", "idle-old", "new beside busy in issue-7", "busy"}; !slices.Equal(names, want) {
+		t.Fatalf("targets %q, want %q", names, want)
+	}
+	if _, err := issueTargets(Issue{Repo: "nobody/here"}, panes); err == nil {
+		t.Fatal("no clone, no target")
+	}
+}
+
+func TestIssueMessage(t *testing.T) {
+	f := IssueFeedback{
+		Issue:    Issue{Repo: "o/r", Number: 7, Title: "Crash", URL: "https://github.com/o/r/issues/7"},
+		Body:     "It crashes on start.",
+		Comments: []Comment{{Author: "ann", Body: "Me too"}},
+	}
+	msg := f.Message("look at the logs")
+	for _, want := range []string{
+		"GitHub issue #7 \"Crash\" in o/r.\nhttps://github.com/o/r/issues/7\n\nIt crashes on start.\n",
+		"## Comments\n\n@ann: Me too\n",
+		"## Note\n\nlook at the logs\n",
+		"open a pull request that closes #7.",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message lacks %q:\n%s", want, msg)
+		}
+	}
+	if f.Count() != "the description and 1 comment" {
+		t.Errorf("count %q", f.Count())
+	}
+}
+
+func TestRepos(t *testing.T) {
+	panes := []Pane{pane("a", "", "", "", "", "", "o/b", "o/a"), pane("b", "", "", "", "", "", "o/a"), pane("c", "", "", "", "", "")}
+	if got := Repos(panes); !slices.Equal(got, []string{"o/a", "o/b"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestCommandResumesWithTheFileAsThePrompt(t *testing.T) {
 	file := "/state/it's.md"
 	if got, want := (Target{}).command(file), `claude "$(cat '/state/it'\''s.md')"`; got != want {
@@ -217,13 +292,6 @@ func TestWrap(t *testing.T) {
 	want := []string{"one two", "three", "four", "", "longwordt", "hatdoesno", "tfit"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
-	}
-}
-
-func TestCommandStartsWithTheAccount(t *testing.T) {
-	got := (Target{Account: "/Users/me/.claude-work"}).command("/f.md")
-	if want := `CLAUDE_SECURESTORAGE_CONFIG_DIR='/Users/me/.claude-work' claude "$(cat '/f.md')"`; got != want {
-		t.Errorf("got %s, want %s", got, want)
 	}
 }
 

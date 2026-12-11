@@ -16,17 +16,20 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/rex"
 )
 
-// Target is where feedback goes: the pane whose agent works on the branch,
-// or a shell on the branch, where Claude Code starts.
+// Target is where feedback goes: a pane whose agent gets it, a shell where
+// Claude Code starts with it, or a new pane beside a pane, where Claude Code
+// starts in a worktree of its own.
 type Target struct {
-	Pane    Pane
-	Session string // the Claude Code session to resume in a shell, if any
-	Account string // the account of a Claude Code that starts
+	Pane     Pane
+	New      bool   // open a new pane beside Pane, in its folder
+	Worktree string // the new pane's worktree
+	Session  string // a Claude Code session to resume in a shell
+	Account  string // the account of a Claude Code that starts
 }
 
 // Name is who gets the feedback, as "claude · drooop".
 func (t Target) Name() string {
-	if a := t.Pane.Agent(); a != "" {
+	if a := t.Pane.Agent(); a != "" && !t.New {
 		return a + " · " + t.Pane.Folder()
 	}
 	return "Claude Code · " + t.Pane.Folder()
@@ -39,6 +42,8 @@ func (t Target) Describe() string {
 		where += " (" + t.Pane.Session + ")"
 	}
 	switch {
+	case t.New:
+		return where + ", new pane, worktree " + t.Worktree
 	case t.Pane.Agent() != "" && t.Pane.State() != "":
 		return where + ", " + t.Pane.State()
 	case t.Pane.Agent() != "":
@@ -53,7 +58,7 @@ func (t Target) Describe() string {
 // Text sent then would answer it.
 func (t Target) Waiting() bool {
 	s := t.Pane.State()
-	return t.Pane.Agent() != "" && (s == "blocked" || s == "waiting")
+	return !t.New && t.Pane.Agent() != "" && (s == "blocked" || s == "waiting")
 }
 
 // FindTarget finds where to send a pull request's feedback, from the panes
@@ -75,7 +80,48 @@ func FindTarget(pr PR) (Target, error) {
 	return t, nil
 }
 
-// accountFor is the account to start Claude Code with in a pane: the one
+// IssueTargets lists where an issue can go, best first: agents in a clone of
+// its repository that wait for work, a new pane beside one of those panes,
+// then agents that work now. Agents that wait for an answer are left out.
+func IssueTargets(is Issue) ([]Target, error) {
+	panes, err := Panes()
+	if err != nil {
+		return nil, err
+	}
+	return issueTargets(is, panes)
+}
+
+func issueTargets(is Issue, panes []Pane) ([]Target, error) {
+	var free, busy []Target
+	var anchor *Pane
+	for i := range panes {
+		p := &panes[i]
+		if !slices.Contains(p.Repos, strings.ToLower(is.Repo)) {
+			continue
+		}
+		if anchor == nil || p.Agent() != "" && anchor.Agent() == "" {
+			anchor = p // a new pane opens beside an agent if it can
+		}
+		t := Target{Pane: *p}
+		switch {
+		case p.Agent() == "" || t.Waiting():
+		case p.State() == "working":
+			busy = append(busy, t)
+		default:
+			free = append(free, t)
+		}
+	}
+	if anchor == nil {
+		return nil, fmt.Errorf("no pane has a clone of %s; open one there", is.Repo)
+	}
+	newest := func(a, b Target) int { return cmp.Compare(b.Pane.newest().UpdatedAt, a.Pane.newest().UpdatedAt) }
+	slices.SortStableFunc(free, newest)
+	slices.SortStableFunc(busy, newest)
+	fresh := Target{Pane: *anchor, New: true, Worktree: fmt.Sprintf("issue-%d", is.Number), Account: accountFor(*anchor, panes)}
+	return append(append(free, fresh), busy...), nil
+}
+
+// accountFor is the account to start Claude Code with beside a pane: the one
 // that last ran in the pane, or else in another pane of its Rex session.
 func accountFor(p Pane, panes []Pane) string {
 	if a := resume.Account(p.Block); a != "" {
@@ -91,23 +137,56 @@ func accountFor(p Pane, panes []Pane) string {
 	return ""
 }
 
-// Send gives the message to the agent. An agent that works now gets it when
-// its turn ends. In a shell, Claude Code starts with it.
-func (t Target) Send(msg string, pr PR) error {
-	p := t.Pane
-	if t.Waiting() {
-		return fmt.Errorf("%s waits for an answer; answer it, then send again", p.Agent())
+// Refresh reads the target's pane again, since its agent may have changed
+// state or ended since the target was found.
+func (t Target) Refresh() (Target, error) {
+	panes, err := Panes()
+	if err != nil {
+		return t, err
 	}
-	if p.Agent() != "" {
+	for _, p := range panes {
+		if p.Block == t.Pane.Block {
+			if !t.New && t.Pane.Agent() != "" && p.Agent() == "" {
+				return t, fmt.Errorf("%s ended; send again", t.Name())
+			}
+			t.Pane = p
+			return t, nil
+		}
+	}
+	return t, errors.New("the pane closed")
+}
+
+// Send gives the message to the target. An agent that works now gets it
+// when its turn ends. name is the file the message is kept in when it is too
+// long to type.
+func (t Target) Send(msg, name string) error {
+	p := t.Pane
+	switch {
+	case t.Waiting():
+		return fmt.Errorf("%s waits for an answer; answer it, then send again", p.Agent())
+	case t.New:
+		_, err := rex.SplitShell(p.SessionID, p.Block, "claude", p.Cwd, t.argv(msg), false)
+		return err
+	case p.Agent() != "":
 		return rex.Input(p.SessionID, p.Block, rex.Part{Paste: msg}, rex.Part{Key: "enter"})
 	}
 	// A long prompt typed into a shell is hard to read back, so it goes in a
 	// file that the command reads.
-	file, err := saveMessage(msg, pr)
+	file, err := saveMessage(msg, name)
 	if err != nil {
 		return err
 	}
 	return rex.Input(p.SessionID, p.Block, rex.Part{Text: t.command(file)}, rex.Part{Key: "enter"})
+}
+
+// argv is the command of a new pane: Claude Code in a worktree, logged in to
+// the account, with the message as its prompt.
+func (t Target) argv(msg string) []string {
+	cmd := []string{"claude", "--worktree=" + t.Worktree, msg}
+	if t.Account != "" {
+		cmd = append([]string{"/usr/bin/env", resume.AccountVar + "=" + t.Account}, cmd...)
+	}
+	return cmd
 }
 
 // command is what the shell runs: Claude Code with the file as its prompt.
@@ -124,14 +203,19 @@ func (t Target) command(file string) string {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-func saveMessage(msg string, pr PR) (string, error) {
+func saveMessage(msg, name string) (string, error) {
 	dir := filepath.Join(filepath.Dir(cachePath()), "feedback")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	name := strings.NewReplacer("/", "-").Replace(pr.Repo) + fmt.Sprintf("-%d.md", pr.Number)
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, name+".md")
 	return path, os.WriteFile(path, []byte(msg), 0o600)
+}
+
+// FileName names the file a message about a pull request or an issue is kept
+// in, as owner-name-12.
+func FileName(repo string, number int) string {
+	return strings.ReplaceAll(repo, "/", "-") + fmt.Sprintf("-%d", number)
 }
 
 // claudeDir is where Claude Code keeps its sessions.

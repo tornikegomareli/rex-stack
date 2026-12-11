@@ -351,12 +351,13 @@ func Cached() Inbox {
 }
 
 // Save keeps the inbox for the next start.
-func Save(in Inbox) error {
-	path := cachePath()
+func Save(in Inbox) error { return save(cachePath(), in) }
+
+func save(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(in)
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}

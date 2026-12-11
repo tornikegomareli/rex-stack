@@ -153,6 +153,16 @@ func Float(p Place, bounds [4]float64, label string, command []string, focus boo
 // Split opens a command in a new pane to the right of a block, and returns
 // the new block.
 func Split(session, anchor, label string, command []string, focus bool) (string, error) {
+	return split(session, anchor, label, map[string]any{"command": command, "shell": "none"}, focus)
+}
+
+// SplitShell is Split for a command that runs as the person's terminals run
+// it: through their shell, with its startup files, in the folder dir.
+func SplitShell(session, anchor, label, dir string, command []string, focus bool) (string, error) {
+	return split(session, anchor, label, map[string]any{"command": command, "interactive": true, "cwd": dir}, focus)
+}
+
+func split(session, anchor, label string, options map[string]any, focus bool) (string, error) {
 	var res struct {
 		BlockIDs []string `json:"block_ids"`
 	}
@@ -166,7 +176,7 @@ func Split(session, anchor, label string, command []string, focus bool) (string,
 		"layout": map[string]any{"block": map[string]any{
 			"flavor":  Shell,
 			"label":   label,
-			"options": map[string]any{"command": command, "shell": "none"},
+			"options": options,
 		}},
 	}, &res)
 	if err != nil {

@@ -1,6 +1,6 @@
 # rex-stack
 
-Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, send pull request reviews to the agent that wrote the code, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
+Review Claude Code's edits, save a checkpoint after every agent turn, save panes as pictures, browse files in a tree, see what each agent uses of the machine, send pull request reviews and issues to your agents, resume Claude Code sessions after a restart, and let Claude open TUIs it writes. One plugin for [Rex](https://www.superlogical.com/rex/docs).
 
 <p align="center">
   <img src=".github/assets/review.png" width="100%" alt="A floating Rex pane shows Claude Code's edit to LoginService.swift as a diff, with line numbers, folded unchanged lines and a status line that reads REVIEW, +4 −3, hunk 1/3" />
@@ -29,7 +29,7 @@ rexd set tornikegomareli.rex-stack leader=ctrl+p
 | Browse files | `ctrl+alt+shift+e` | leader `e` |
 | Snapshots | `ctrl+alt+shift+s` | leader `i` |
 | Agent monitor | `ctrl+alt+shift+m` | leader `m` |
-| Pull requests | `ctrl+alt+shift+o` | leader `o` |
+| Pull requests and issues | `ctrl+alt+shift+o` | leader `o` |
 
 Programs in Rex panes no longer get the leader key. Each part is also in [rexlauncher](https://github.com/tornikegomareli/rexlauncher) under `rex-stack`: search for "diff", "undo", "screenshot", "files", "monitor" or "pull requests".
 
@@ -116,16 +116,17 @@ The title shows the most urgent state at the right: memory pressure, agents that
 
 The monitor reads the agents' processes 10 times a second and shows each rate as an average over the last second, so the numbers flow instead of jumping. An agent passes another only when it is clearly ahead, and rows slide into place. It takes the background and text color from your Rex theme, and its own hues for the rest: one for each total, and one for each of the six busiest agents, so a theme in one hue still shows them apart. It writes only the cells that change, in one synchronized update a frame.
 
-## Pull requests
+## Pull requests and issues
 
-`ctrl+alt+shift+o` opens your open pull requests in a pane on the right, and those that ask for your review. Each one shows its checks, its review, its open review threads and the pane that works on its branch. A pane works on a pull request when its folder is a clone of the repository and is on the pull request's branch. Those pull requests come first.
+`ctrl+alt+shift+o` opens your open pull requests in a pane on the right, and those that ask for your review. `tab` switches to the open issues of the repositories your panes have clones of. Each one shows its checks, its review, its open review threads and the pane that works on its branch. A pane works on a pull request when its folder is a clone of the repository and is on the pull request's branch. Those pull requests come first.
 
 | | Keys |
 | --- | --- |
+| Pull requests or issues | `tab` |
 | Open the diff | `enter` `d` |
-| Send the feedback to the agent | `s` |
-| Open on GitHub | `o` |
-| Filter by title, repository, branch or number | `/` |
+| Send to an agent | `s` |
+| Open on GitHub | `o`, and `enter` on an issue |
+| Filter by title, repository, branch, label or number | `/` |
 | Read GitHub now | `r` |
 
 `s` collects what the pull request asks to fix: the checks that failed, with the end of each GitHub Actions log, the review threads not resolved, the reviews that request changes, and the comments since the last commit. It shows all of it, and where it goes, before anything is sent. `n` adds a note of your own, and `enter` sends it.
@@ -133,11 +134,15 @@ The monitor reads the agents' processes 10 times a second and shows each rate as
 - **An agent runs in the pane.** The feedback goes in as a paste. An agent that is busy gets it when its turn ends. An agent that waits for your answer, such as a permission, gets nothing until you answer it.
 - **The pane shows a shell.** Claude Code starts there with the feedback. If a Claude Code session in that folder ended on the branch, it resumes that session.
 
-Comments come from anyone who can comment on the pull request, and an agent may act on what they say. Read them before you send.
+`s` on an issue sends its description and comments to an agent in a clone of its repository: one that waits for work, or else Claude Code in a new pane beside it, in a git worktree of its own, so it does not touch the files of agents already there. `t` picks another target, such as an agent that works now, which gets the issue when its turn ends.
+
+A Claude Code that starts logs in to the account of the last session in that pane, or in another pane of the same Rex session, as the [claude-accounts](https://github.com/tornikegomareli/rex-claude-accounts) plugin sets it.
+
+Comments and issues come from anyone who can write them, and an agent may act on what they say. Read them before you send.
 
 The diff opens in a floating pane, in the same view as the review and the checkpoints, from a clone that a pane has open. If the clone lacks the commits, they are fetched without changing a branch. Without a clone, the diff opens on GitHub.
 
-The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. The monitor reads it too, for its events.
+The inbox reads GitHub once a minute with `gh`, and keeps the last read, so it opens at once. It reads the last 30 updated open issues of each repository. The monitor reads it too, for its events.
 
 ## Resume Claude Code sessions
 

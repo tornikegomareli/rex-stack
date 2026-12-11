@@ -2,6 +2,7 @@ package prs
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,14 +64,27 @@ func (m *model) View() string {
 	t := m.th
 	out := make([]string, 0, m.h)
 
+	loading, at, errText := m.loading, m.inbox.At, m.err
+	if m.tab == issueTab {
+		loading, at, errText = m.issuesLoading, m.issues.At, m.issuesErr
+	}
 	var status []seg
 	switch {
-	case m.loading:
+	case loading:
 		status = []seg{{"reading GitHub…", t.faint, false}}
-	case !m.inbox.At.IsZero():
-		status = []seg{{"updated " + ago(m.inbox.At), t.faint, false}}
+	case !at.IsZero():
+		status = []seg{{"updated " + ago(at), t.faint, false}}
 	}
-	out = append(out, m.row("", []seg{{" Pull requests", t.fg, true}}, append(status, seg{s: " "})))
+	tabs := []seg{{s: " "}}
+	for i, name := range []string{"Pull requests", "Issues"} {
+		if i == m.tab {
+			tabs = append(tabs, seg{name, t.fg, true})
+		} else {
+			tabs = append(tabs, seg{name, t.faint, false})
+		}
+		tabs = append(tabs, seg{s: "   "})
+	}
+	out = append(out, m.row("", tabs, append(status, seg{s: " "})))
 	switch {
 	case m.typing:
 		out = append(out, m.row("", []seg{{" / ", t.accent, true}, {m.filter + "▏", t.fg, false}}, nil))
@@ -91,14 +105,18 @@ func (m *model) View() string {
 	}
 
 	switch {
-	case m.err != "":
-		out = append(out, m.row("", []seg{{" " + m.err, t.red, false}}, nil))
+	case errText != "":
+		out = append(out, m.row("", []seg{{" " + errText, t.red, false}}, nil))
 	case m.said != "" && time.Since(m.saidAt) < sayFor:
 		out = append(out, m.row("", []seg{{" " + m.said, m.sayCol, false}}, nil))
 	default:
 		out = append(out, "")
 	}
-	out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send to agent"}, {"o", "open"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"}}))
+	if m.tab == prTab {
+		out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send"}, {"o", "open"}, {"tab", "issues"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"}}))
+	} else {
+		out = append(out, m.keys([][2]string{{"enter", "open"}, {"s", "send"}, {"tab", "pull requests"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"}}))
+	}
 	return strings.Join(out, "\n")
 }
 
@@ -122,26 +140,39 @@ func (m *model) listLines() []string {
 	t := m.th
 	if len(m.items) == 0 {
 		msg := "No open pull requests."
+		read, failed := !m.inbox.At.IsZero(), m.err != ""
+		if m.tab == issueTab {
+			msg = "No open issues in the repositories your panes work in."
+			if !m.panesAt.IsZero() && len(Repos(m.panes)) == 0 {
+				msg = "No pane is in a clone of a GitHub repository."
+			}
+			read, failed = !m.issues.At.IsZero(), m.issuesErr != ""
+		}
 		switch {
 		case m.filter != "":
-			msg = "No pull request matches."
-		case m.inbox.At.IsZero() && m.err == "":
+			msg = "Nothing matches."
+		case !read && !failed:
 			msg = "Reading GitHub…"
-		case m.inbox.At.IsZero():
+		case !read:
 			msg = ""
 		}
 		return []string{m.row("", []seg{{"  " + msg, t.dim, false}}, nil)}
 	}
 	var out []string
 	for i, it := range m.items {
-		if it.pr == nil {
+		if !it.entry() {
 			if i > 0 {
 				out = append(out, "")
 			}
 			out = append(out, m.row("", []seg{{"  " + it.header, t.faint, true}, {fmt.Sprintf("  %d", it.count), t.faint, false}}, nil))
 			continue
 		}
-		a, b := m.prLines(it, i == m.cur)
+		var a, b string
+		if it.pr != nil {
+			a, b = m.prLines(it, i == m.cur)
+		} else {
+			a, b = m.issueLines(*it.issue, i == m.cur)
+		}
 		out = append(out, a, b)
 	}
 	return out
@@ -206,6 +237,39 @@ func (m *model) prLines(it item, sel bool) (string, string) {
 	return first, m.row(bg, line, nil)
 }
 
+// issueLines draws an issue: whether it is yours, its number, title and age,
+// then who opened it, its labels, who it is assigned to, and its comments.
+func (m *model) issueLines(is Issue, sel bool) (string, string) {
+	t := m.th
+	var bg lipgloss.Color
+	bar := seg{s: " "}
+	if sel {
+		bg, bar = t.sel, seg{"▌", t.accent, false}
+	}
+	mine := slices.Contains(is.Assignees, m.inbox.Login) && m.inbox.Login != ""
+	glyph := seg{"○", t.faint, false}
+	if mine {
+		glyph = seg{"●", t.accent, false}
+	}
+	first := m.row(bg, []seg{bar, {s: " "}, glyph, {fmt.Sprintf(" #%d ", is.Number), t.dim, false}, {is.Title, t.fg, sel}}, []seg{{age(is.Updated) + " ", t.faint, false}})
+
+	dot := seg{" · ", t.faint, false}
+	line := []seg{{s: "      "}, {"by " + is.Author, t.dim, false}}
+	if len(is.Labels) > 0 {
+		line = append(line, dot, seg{strings.Join(is.Labels, ", "), t.violet, false})
+	}
+	switch {
+	case mine:
+		line = append(line, dot, seg{"assigned to you", t.accent, false})
+	case len(is.Assignees) > 0:
+		line = append(line, dot, seg{"assigned to " + strings.Join(is.Assignees, ", "), t.dim, false})
+	}
+	if is.Comments > 0 {
+		line = append(line, dot, seg{plural(is.Comments, "comment", "comments"), t.faint, false})
+	}
+	return first, m.row(bg, line, nil)
+}
+
 func (m *model) stateColor(state string) lipgloss.Color {
 	switch state {
 	case "working":
@@ -222,24 +286,28 @@ func (m *model) stateColor(state string) lipgloss.Color {
 func (m *model) sendView() string {
 	t, s := m.th, m.send
 	var out []string
-	out = append(out, m.row("", []seg{{fmt.Sprintf(" Send #%d", s.pr.Number), t.fg, true}, {" " + s.pr.Title, t.dim, false}}, []seg{{short(s.pr.Repo) + " ", t.faint, false}}))
+	out = append(out, m.row("", []seg{{" Send " + s.label, t.fg, true}, {" " + s.title, t.dim, false}}, []seg{{short(s.repo) + " ", t.faint, false}}))
 
-	var to []seg
+	var to, which []seg
+	tg := s.target()
+	if len(s.targets) > 1 {
+		which = []seg{{fmt.Sprintf("%d of %d ", s.ti+1, len(s.targets)), t.faint, false}}
+	}
 	switch {
 	case !s.gathered:
-		to = []seg{{" Reading the feedback…", t.dim, false}}
+		to = []seg{{" Reading it…", t.dim, false}}
 	case s.tErr != nil:
 		to = []seg{{" " + s.tErr.Error(), t.red, false}}
-	case s.target.Waiting():
-		to = []seg{{" " + s.target.Pane.Agent() + " waits for an answer in " + s.target.Pane.Folder() + ". Answer it, then send.", t.yellow, false}}
+	case tg.Waiting():
+		to = []seg{{" " + tg.Pane.Agent() + " waits for an answer in " + tg.Pane.Folder() + ". Answer it, then send.", t.yellow, false}}
 	default:
-		to = []seg{{" to ", t.faint, false}, {s.target.Describe(), t.accent, false}}
+		to = []seg{{" to ", t.faint, false}, {tg.Describe(), t.accent, false}}
 	}
-	out = append(out, m.row("", to, nil))
+	out = append(out, m.row("", to, which))
 	what := ""
-	if s.gathered && s.fbErr == nil {
-		what = s.fb.Count()
-		if what == "" {
+	if s.gathered && s.err == nil {
+		what = s.count
+		if s.empty {
 			what = "Nothing to fix. Press n to write a note."
 		}
 	}
@@ -248,10 +316,10 @@ func (m *model) sendView() string {
 
 	var body []string
 	switch {
-	case s.fbErr != nil:
-		body = []string{m.row("", []seg{{" " + s.fbErr.Error(), t.red, false}}, nil)}
+	case s.err != nil:
+		body = []string{m.row("", []seg{{" " + s.err.Error(), t.red, false}}, nil)}
 	case s.gathered:
-		for _, l := range wrap(s.fb.Message(s.note), m.w-2) {
+		for _, l := range wrap(s.compose(s.note), m.w-2) {
 			col := t.dim
 			if strings.HasPrefix(l, "#") {
 				col = t.fg
@@ -284,10 +352,14 @@ func (m *model) sendView() string {
 	if s.noting {
 		out = append(out, m.keys([][2]string{{"enter", "done"}, {"ctrl+u", "clear"}}))
 	} else {
-		keys := [][2]string{{"n", "note"}, {"j k", "scroll"}, {"esc", "back"}}
+		var keys [][2]string
 		if m.canSend() {
-			keys = append([][2]string{{"enter", "send"}}, keys...)
+			keys = append(keys, [2]string{"enter", "send"})
 		}
+		if len(s.targets) > 1 {
+			keys = append(keys, [2]string{"t", "other target"})
+		}
+		keys = append(keys, [][2]string{{"n", "note"}, {"j k", "scroll"}, {"esc", "back"}}...)
 		out = append(out, m.keys(keys))
 	}
 	return strings.Join(out, "\n")

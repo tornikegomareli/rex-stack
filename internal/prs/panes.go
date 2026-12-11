@@ -173,21 +173,28 @@ func readGit(dir string) gitInfo {
 	return info
 }
 
-// repoOf reads owner/name, in lower case, from a remote's URL, such as
-// git@github.com:owner/name.git or https://github.com/owner/name.
+// repoOf reads owner/name, in lower case, from the URL of a remote on
+// GitHub, such as git@github.com:owner/name.git or
+// https://github.com/owner/name. An SSH alias counts if its name has github
+// in it, as github.com-work does.
 func repoOf(url string) string {
 	url = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(url), "/"), ".git")
+	var host string
 	if i := strings.Index(url, "://"); i >= 0 {
-		url = url[i+3:]
-		if j := strings.Index(url, "/"); j >= 0 {
-			url = url[j+1:] // drop the host
-		} else {
+		var ok bool
+		if host, url, ok = strings.Cut(url[i+3:], "/"); !ok {
 			return ""
 		}
-	} else if _, path, ok := strings.Cut(url, ":"); ok {
-		url = path // scp form: host:owner/name
+	} else if h, path, ok := strings.Cut(url, ":"); ok {
+		host, url = h, path // scp form: host:owner/name
 	} else {
 		return "" // a local path
+	}
+	if _, h, ok := strings.Cut(host, "@"); ok {
+		host = h
+	}
+	if !strings.Contains(strings.ToLower(host), "github") {
+		return ""
 	}
 	parts := strings.Split(url, "/")
 	if len(parts) < 2 || parts[len(parts)-2] == "" || parts[len(parts)-1] == "" {
