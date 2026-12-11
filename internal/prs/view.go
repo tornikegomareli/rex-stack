@@ -96,6 +96,9 @@ func (m *model) View() string {
 	if m.cleanup != nil {
 		return m.cleanupView()
 	}
+	if m.help {
+		return m.helpView()
+	}
 	if m.send != nil {
 		return m.sendView()
 	}
@@ -172,9 +175,9 @@ func (m *model) View() string {
 		out = append(out, "")
 	}
 	if m.tab == issueTab {
-		out = append(out, m.keys([][2]string{{"enter", "open"}, {"s", "send"}, {"f", "filter"}, {"/", "search"}, {"tab", "next"}, {"q", "quit"}}))
+		out = append(out, m.keys([][2]string{{"enter", "open"}, {"s", "send"}, {"f", "filter"}, {"/", "search"}, {"tab", "next"}, {"?", "keys"}}))
 	} else {
-		out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send"}, {"o", "open"}, {"f", "filter"}, {"/", "search"}, {"tab", "next"}, {"q", "quit"}}))
+		out = append(out, m.keys([][2]string{{"enter", "diff"}, {"s", "send"}, {"c", "checkout"}, {"R", "review"}, {"m", "merge"}, {"f", "filter"}, {"?", "keys"}}))
 	}
 	return strings.Join(out, "\n")
 }
@@ -495,6 +498,20 @@ func (m *model) cleanupView() string {
 	default:
 		out = append(out, m.keys([][2]string{{"space", "pick"}, {"esc", "back"}}))
 	}
+	return strings.Join(out, "\n")
+}
+
+// helpView lists every key.
+func (m *model) helpView() string {
+	t := m.th
+	out := []string{m.row("", []seg{{" Keys", t.fg, true}}, nil), m.row("", []seg{{strings.Repeat("─", m.w), t.rule, false}}, nil)}
+	for _, k := range helpKeys {
+		out = append(out, m.row("", []seg{{fmt.Sprintf(" %-9s", k[0]), t.accent, true}, {k[1], t.dim, false}}, nil))
+	}
+	for len(out) < m.h-1 {
+		out = append(out, "")
+	}
+	out = append(out[:max(0, m.h-1)], m.keys([][2]string{{"any key", "back"}}))
 	return strings.Join(out, "\n")
 }
 

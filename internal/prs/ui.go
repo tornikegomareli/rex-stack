@@ -128,6 +128,24 @@ type model struct {
 
 	leftovers []Leftover // what merged pull requests left in the clones
 	cleanup   *cleanupScreen
+	help      bool
+}
+
+// helpKeys are all the inbox's keys, which ? shows.
+var helpKeys = [][2]string{
+	{"j k", "move"},
+	{"tab", "next tab: pull requests, issues, all repositories"},
+	{"f F", "next or last filter"},
+	{"/", "search"},
+	{"enter d", "the pull request's diff, or the issue on GitHub"},
+	{"s", "send the pull request's feedback, or the issue, to an agent"},
+	{"c", "go to the pane on the branch, or check it out in a new one"},
+	{"R", "an agent reviews the pull request; R again shows what it found"},
+	{"m", "merge the pull request, or turn auto-merge on or off"},
+	{"x", "clean up what merged pull requests left"},
+	{"o", "open on GitHub"},
+	{"r", "read GitHub now"},
+	{"q", "quit"},
 }
 
 // cleanupScreen lists what merged pull requests left, to pick what goes.
@@ -465,6 +483,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cleanup != nil {
 			return m, m.cleanupKey(msg)
 		}
+		if m.help {
+			m.help = msg.String() == "ctrl+c"
+			if m.help {
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		if m.send != nil {
 			return m, m.sendKey(msg)
 		}
@@ -707,6 +732,8 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if it != nil && it.pr != nil {
 			return m.startReview(*it.pr, false)
 		}
+	case "?":
+		m.help = true
 	case "x":
 		if len(m.leftovers) > 0 {
 			m.cleanup = &cleanupScreen{picked: make([]bool, len(m.leftovers))}
