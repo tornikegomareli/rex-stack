@@ -157,9 +157,20 @@ func Split(session, anchor, label string, command []string, focus bool) (string,
 }
 
 // SplitShell is Split for a command that runs as the person's terminals run
-// it: through their shell, with its startup files, in the folder dir.
+// it: through their shell, with its startup files, in the folder dir. With
+// no command, the pane runs their shell.
 func SplitShell(session, anchor, label, dir string, command []string, focus bool) (string, error) {
-	return split(session, anchor, label, map[string]any{"command": command, "interactive": true, "cwd": dir}, focus)
+	options := map[string]any{"cwd": dir}
+	if command != nil {
+		// Without a command, the pane runs the shell, which reads its files.
+		options["command"], options["interactive"] = command, true
+	}
+	return split(session, anchor, label, options, focus)
+}
+
+// Focus focuses a block, and makes its window the active one.
+func Focus(session, block string) error {
+	return Call(session, "session.focus_block", map[string]any{"session_id": session, "block_id": block}, nil)
 }
 
 func split(session, anchor, label string, options map[string]any, focus bool) (string, error) {

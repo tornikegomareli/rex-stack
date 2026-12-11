@@ -603,8 +603,35 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		if it != nil && it.pr != nil {
 			return m.startMerge(*it.pr)
 		}
+	case "c":
+		if it != nil && it.pr != nil {
+			return m.checkout(*it.pr, it.owner)
+		}
 	}
 	return nil
+}
+
+// checkout focuses the pane that is on the pull request's branch, or opens
+// the person's shell in a new pane, in a worktree of the branch.
+func (m *model) checkout(pr PR, owner *Pane) tea.Cmd {
+	if owner != nil {
+		o := *owner
+		return func() tea.Msg {
+			return doneMsg{text: fmt.Sprintf("#%d is open in %s", pr.Number, o.Folder()), err: rex.Focus(o.SessionID, o.Block)}
+		}
+	}
+	panes, session := m.panes, m.session
+	m.say(m.th.dim, fmt.Sprintf("checking out #%d…", pr.Number))
+	return func() tea.Msg {
+		dir, anchor, err := Worktree(pr, panes, session)
+		if err != nil {
+			return doneMsg{err: err}
+		}
+		if _, err := rex.SplitShell(anchor.SessionID, anchor.Block, fmt.Sprintf("#%d", pr.Number), dir, nil, true); err != nil {
+			return doneMsg{err: err}
+		}
+		return doneMsg{text: fmt.Sprintf("#%d is checked out in %s", pr.Number, dir)}
+	}
 }
 
 // startMerge reads how the pull request can merge, and asks first.

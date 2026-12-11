@@ -464,3 +464,34 @@ func TestPlanMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeReusesTheOneOnTheBranch(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		out, err := git(dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	run("init", "-q", "-b", "main")
+	run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one")
+	run("remote", "add", "origin", "git@github.com:o/r.git")
+	other := filepath.Join(t.TempDir(), "fix")
+	run("worktree", "add", "-q", "-b", "fix", other)
+	list, err := worktrees(dir)
+	if err != nil || len(list) != 2 || list[1].branch != "fix" || list[0].branch != "main" {
+		t.Fatalf("worktrees %+v %v", list, err)
+	}
+	panes := []Pane{{Block: "a", SessionID: "s", Cwd: dir, remote: map[string]string{"o/r": "origin"}}}
+	got, anchor, err := Worktree(PR{Repo: "O/R", Number: 4, Branch: "fix"}, panes, "s")
+	if err != nil || anchor.Block != "a" {
+		t.Fatalf("%v %v", anchor, err)
+	}
+	if want, _ := filepath.EvalSymlinks(other); got != want && got != other {
+		t.Fatalf("got %s, want %s", got, other)
+	}
+	if _, _, err := Worktree(PR{Repo: "x/y", Number: 4, Branch: "fix"}, panes, "s"); err == nil {
+		t.Fatal("no clone of x/y")
+	}
+}
