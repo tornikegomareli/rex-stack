@@ -13,7 +13,7 @@ return function(plugin)
       local why = r and r.stderr:gsub("^rexstack: ", ""):gsub("%s+$", "") or "rexstack did not run"
       local home = os.getenv("HOME") or ""
       local shown = dir:sub(1, #home) == home and "~" .. dir:sub(#home + 1) or dir
-      return { { id = "", title = "No checkpoints here", subtitle = shown .. ": " .. why } }
+      return { { id = "none", title = "No checkpoints here", subtitle = shown .. ": " .. why } }
     end
     local items = {}
     for _, e in ipairs(rex.json.decode(r.stdout)) do
@@ -27,7 +27,7 @@ return function(plugin)
       }
     end
     if #items == 0 then
-      items[1] = { id = "", title = "No checkpoints yet", subtitle = "One appears when an agent ends a turn in this repository" }
+      items[1] = { id = "none", title = "No checkpoints yet", subtitle = "One appears when an agent ends a turn in this repository" }
     end
     return items
   end
@@ -53,7 +53,8 @@ return function(plugin)
       if commit == nil then
         commit = pick_checkpoint(dir)
       end
-      if commit == nil or commit == "" then
+      -- Rex needs an id on every item, so the items that only explain are "none".
+      if commit == nil or commit == "" or commit == "none" then
         return
       end
       local short = commit:sub(1, 7)
