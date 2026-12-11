@@ -1,0 +1,18 @@
+id = "tornikegomareli.rex-checkpoints"
+name = "rex-checkpoints"
+version = "0.1.0"
+description = "A checkpoint of the repository after every agent turn, to review, compare or restore."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/checkpoints"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+[[scripts]]
+name = "checkpoints"
+path = "rex/checkpoints.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "checkpoints/bin/rexstack", "./cmd/rexstack"]

@@ -1,0 +1,16 @@
+id = "tornikegomareli.rex-resume"
+name = "rex-resume"
+version = "0.1.0"
+description = "Resume the Claude Code sessions that ran in Rex panes after Rex restarts."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/resume"
+license = "MIT"
+rex_api = 24
+
+[[scripts]]
+name = "resume"
+path = "rex/resume.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "resume/bin/rexstack", "./cmd/rexstack"]

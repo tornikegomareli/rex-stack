@@ -1,0 +1,14 @@
+id = "tornikegomareli.rex-files"
+name = "rex-files"
+version = "0.1.0"
+description = "The project's files in a pane on the left, like neo-tree, opening files in nvim."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/files"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "files/bin/rexstack", "./cmd/rexstack"]

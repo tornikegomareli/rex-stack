@@ -1,0 +1,14 @@
+id = "tornikegomareli.rex-github"
+name = "rex-github"
+version = "0.1.0"
+description = "The pull requests and issues of the focused pane's repository, with the agent that works on each: send reviews and failing checks to agents, let an agent review, merge and clean up."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/github"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "github/bin/rexstack", "./cmd/rexstack"]

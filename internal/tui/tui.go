@@ -25,8 +25,9 @@ const server = "rex-tui"
 //go:embed SKILL.md
 var skill string
 
-// node returns the command that runs app.ts, which is in the tui folder beside
-// the bin folder of rexstack.
+// node returns the command that runs app.ts. With every part of rex-stack,
+// app.ts is in the tui folder beside the bin folder of rexstack; with the TUI
+// part alone, it is beside the bin folder.
 func node(args ...string) (*exec.Cmd, error) {
 	bin, err := exec.LookPath("node")
 	if err != nil {
@@ -39,7 +40,11 @@ func node(args ...string) (*exec.Cmd, error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(filepath.Dir(filepath.Dir(exe)), "tui")
+	plugin := filepath.Dir(filepath.Dir(exe))
+	dir := filepath.Join(plugin, "tui")
+	if _, err := os.Stat(filepath.Join(dir, "app.ts")); err != nil {
+		dir = plugin
+	}
 	if _, err := os.Stat(filepath.Join(dir, "node_modules")); err != nil {
 		return nil, fmt.Errorf("run npm ci in %s", dir)
 	}

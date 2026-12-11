@@ -1,7 +1,7 @@
 id = "tornikegomareli.rex-stack"
 name = "rex-stack"
-version = "0.1.0"
-description = "Claude Code IDE bridge, agent checkpoints, pane snapshots, a file tree, an agent monitor, session resume and agent-made TUIs for Rex."
+version = "0.2.0"
+description = "Every rex-stack part together: Claude Code review, agent checkpoints, a file tree, an agent monitor, GitHub pull requests and issues, pane snapshots, session resume and agent-made TUIs."
 homepage = "https://github.com/tornikegomareli/rex-stack"
 license = "MIT"
 rex_api = 24
@@ -10,11 +10,11 @@ config = "rex/config.lua"
 
 [[scripts]]
 name = "checkpoints"
-path = "rex/checkpoints.lua"
+path = "checkpoints/rex/checkpoints.lua"
 
 [[scripts]]
 name = "resume"
-path = "rex/resume.lua"
+path = "resume/rex/resume.lua"
 
 [[build]]
 run = ["go", "build", "-o", "bin/rexstack", "./cmd/rexstack"]

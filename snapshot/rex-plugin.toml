@@ -1,0 +1,14 @@
+id = "tornikegomareli.rex-snapshot"
+name = "rex-snapshot"
+version = "0.1.0"
+description = "The focused pane as a PNG, in your theme and font, with emails and tokens masked."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/snapshot"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "snapshot/bin/rexstack", "./cmd/rexstack"]

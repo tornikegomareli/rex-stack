@@ -1,0 +1,17 @@
+id = "tornikegomareli.rex-tui"
+name = "rex-tui"
+version = "0.1.0"
+description = "Claude Code opens TUIs it writes as json-render specs beside its pane, and reads and uses them over MCP."
+homepage = "https://github.com/tornikegomareli/rex-stack/tree/main/tui"
+license = "MIT"
+rex_api = 24
+
+config = "rex/config.lua"
+
+# The helper is built from the whole repository, which rexd keeps beside
+# this folder.
+[[build]]
+run = ["go", "build", "-C", "..", "-o", "tui/bin/rexstack", "./cmd/rexstack"]
+
+[[build]]
+run = ["npm", "ci", "--omit=dev"]
