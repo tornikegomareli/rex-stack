@@ -111,6 +111,10 @@ func main() {
 		if err := skills.Show(os.Args[2]); err != nil {
 			exit(1, "rexstack: "+err.Error())
 		}
+	case "anatomy":
+		if err := anatomyCmd(os.Args[2:]); err != nil {
+			exit(1, "rexstack: "+err.Error())
+		}
 	case "tui":
 		if err := tuiCmd(os.Args[2:]); err != nil {
 			exit(1, "rexstack: "+err.Error())
