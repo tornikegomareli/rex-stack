@@ -59,6 +59,7 @@ type view struct {
 
 	born      time.Time // when the overview appeared
 	focus     int
+	hover     int // the unit under the pointer, or -1
 	focusAt   time.Time
 	flowUntil time.Time // when the dots along the focused unit's links stop
 	lit       []float64 // how lit each unit is now, eased toward its target
@@ -107,7 +108,7 @@ func rectAround(p Pt, rad float64) image.Rectangle {
 // Show opens Anatomy for the repository of the pane block.
 func Show(block string) error {
 	dir, _ := os.Getwd()
-	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}}
+	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, hover: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}}
 	v.focused.Store(true)
 	if block != "" {
 		if place, err := rex.Locate(block); err == nil {
@@ -159,8 +160,11 @@ func (v *view) run() error {
 		return err
 	}
 	v.term = t
+	// Report the pointer as it moves, for the box under it.
+	os.Stdout.WriteString("\x1b[?1003h")
 	var out bytes.Buffer
 	defer func() {
+		os.Stdout.WriteString("\x1b[?1003l")
 		out.Reset()
 		v.k.Delete(&out)
 		os.Stdout.Write(out.Bytes())
@@ -307,6 +311,7 @@ func (v *view) key(k string) bool {
 	if v.o == nil {
 		return k == "q" || k == "esc" || k == "ctrl+c"
 	}
+	v.hover = -1
 	if v.searching {
 		v.searchKey(k)
 		return false
@@ -495,30 +500,43 @@ func (v *view) click(c screen.Click) {
 	if v.lay == nil {
 		return
 	}
-	switch c.Button {
-	case 64:
-		v.camTo = max(0, v.camTo-v.ch*3)
-		return
-	case 65:
-		v.camTo = min(math.Max(0, v.lay.H-float64(v.area.H)*v.ch), v.camTo+v.ch*3)
-		return
-	case 0:
-	default:
-		return
-	}
+	h := float64(v.area.H) * v.ch
 	p := Pt{(float64(c.X-v.area.X) + 0.5) * v.cw, (float64(c.Y-v.area.Y)+0.5)*v.ch + v.camY}
-	if v.lay.H <= float64(v.area.H)*v.ch && (c.Button == 64 || c.Button == 65) {
-		return
+	switch c.Button {
+	case 64, 65:
+		// The wheel scrolls an overview taller than the pane.
+		if v.lay.H > h {
+			step := v.ch * 3
+			if c.Button == 64 {
+				step = -step
+			}
+			v.camTo = max(0, min(v.lay.H-h, v.camTo+step))
+		}
+	case 0:
+		if i := v.boxAt(p, c); i >= 0 {
+			if i == v.focus {
+				v.enter()
+				return
+			}
+			v.setFocus(i)
+		}
+	case 32, 35:
+		// The pointer moved: the panel shows the box under it.
+		v.hover = v.boxAt(p, c)
+	}
+}
+
+// boxAt is the unit whose box is at p, or -1. Only the picture's cells count.
+func (v *view) boxAt(p Pt, c screen.Click) int {
+	if c.Y < v.area.Y || c.Y >= v.area.Y+v.area.H {
+		return -1
 	}
 	for i, b := range v.lay.Boxes {
 		if b.Has(p) {
-			if i == v.focus {
-				v.enter()
-			}
-			v.setFocus(i)
-			return
+			return i
 		}
 	}
+	return -1
 }
 
 // openUnit shows the focused unit in an editor, over the pane: a function or
@@ -979,10 +997,14 @@ func (v *view) drawTabs(c *screen.Canvas, y int) {
 // links to, with the places in the source that show it.
 func (v *view) drawInspector(c *screen.Canvas, r screen.Rect) {
 	p, t := v.p, v.theme
-	if v.focus < 0 {
+	ui := v.focus
+	if v.hover >= 0 && v.hover < len(v.o.Units) {
+		ui = v.hover
+	}
+	if ui < 0 {
 		return
 	}
-	u := v.o.Units[v.focus]
+	u := v.o.Units[ui]
 	y := r.Y + 1
 	x := r.X
 	x += c.Text(x, y, u.Name, screen.Fg(p.Fg).Strong(), r.W)
@@ -1043,10 +1065,10 @@ func (v *view) drawInspector(c *screen.Canvas, r screen.Rect) {
 		if len(lk.Refs) > 0 {
 			at = lk.Refs[0]
 		}
-		if lk.From == v.focus {
+		if lk.From == ui {
 			outs = append(outs, dep{lk.To, lk.Count, at})
 		}
-		if lk.To == v.focus {
+		if lk.To == ui {
 			ins = append(ins, dep{lk.From, lk.Count, at})
 		}
 	}
@@ -1078,7 +1100,7 @@ func (v *view) drawInspector(c *screen.Canvas, r screen.Rect) {
 	if u.Cycle > 0 && y < r.Y+r.H {
 		var others []string
 		for i, o := range v.o.Units {
-			if o.Cycle == u.Cycle && i != v.focus {
+			if o.Cycle == u.Cycle && i != ui {
 				others = append(others, o.Name)
 			}
 		}

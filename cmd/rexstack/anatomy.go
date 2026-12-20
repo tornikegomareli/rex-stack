@@ -12,8 +12,14 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/screen"
 )
 
-// anatomyCmd runs rexstack anatomy: dump DIR prints what the analysis found.
+// anatomyCmd runs rexstack anatomy: with a pane's block, the view of that
+// pane's repository; alone, of this folder's; dump DIR prints what the
+// analysis found, and render DIR OUT.png draws the overview.
 func anatomyCmd(args []string) error {
+	if len(args) == 0 {
+		// The repository of the current folder, in this terminal.
+		return anatomy.Show("")
+	}
 	if len(args) == 2 && args[0] == "dump" {
 		start := time.Now()
 		g, err := anatomy.Analyze(anatomy.RepoRoot(args[1]))
@@ -29,7 +35,7 @@ func anatomyCmd(args []string) error {
 	if len(args) >= 3 && args[0] == "render" {
 		return render(args[1], args[2], args[3:])
 	}
-	return errors.New("usage: rexstack anatomy BLOCK | dump DIR | render DIR OUT.png [COLSxROWS]")
+	return errors.New("usage: rexstack anatomy [BLOCK] | dump DIR | render DIR OUT.png [COLSxROWS]")
 }
 
 // render draws the overview of DIR as a pane of COLSxROWS cells would, in a

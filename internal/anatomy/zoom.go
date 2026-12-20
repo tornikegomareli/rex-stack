@@ -64,7 +64,7 @@ func (v *view) switchLevel(focusID string) {
 	v.changed = map[int]time.Time{}
 	v.lit = make([]float64, len(v.o.Units))
 	v.litE = make([]float64, len(v.o.Links))
-	v.focus = -1
+	v.focus, v.hover = -1, -1
 	for i, u := range v.o.Units {
 		if u.ID == focusID {
 			v.focus = i
