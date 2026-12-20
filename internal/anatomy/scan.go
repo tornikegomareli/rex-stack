@@ -80,9 +80,14 @@ func listFiles(root string) []string {
 		}
 		return files
 	}
+	// A folder outside Git is walked up to a limit, so a large one does not
+	// stall the view.
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
+		}
+		if len(files) >= 20000 {
+			return filepath.SkipAll
 		}
 		rel, _ := filepath.Rel(root, p)
 		if d.IsDir() {

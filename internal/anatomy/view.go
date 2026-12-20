@@ -71,6 +71,7 @@ type view struct {
 	status    string
 	statusAt  time.Time
 	stage     atomic.Value // what the first reading does now
+	blocked   string       // why the view shows nothing; any key closes it
 
 	// Modes.
 	findings  []Finding
@@ -135,6 +136,12 @@ func Show(block string) error {
 	v.k = newKitty(imageBase)
 	v.started = time.Now()
 	v.stage.Store("")
+	// The home folder or the root is no project: reading it would take
+	// minutes and show nothing useful.
+	if home, _ := os.UserHomeDir(); v.root == home || v.root == "/" {
+		v.blocked = "Open Anatomy from a pane in a project folder. This one is " + v.root + "."
+		return v.run()
+	}
 	go func() {
 		g, err := AnalyzeWith(v.root, func(s string) { v.stage.Store(s) })
 		if err != nil {
@@ -334,6 +341,9 @@ func (v *view) handle(ev any) bool {
 }
 
 func (v *view) key(k string) bool {
+	if v.blocked != "" {
+		return true
+	}
 	if v.o == nil {
 		return k == "q" || k == "esc" || k == "ctrl+c"
 	}
@@ -917,6 +927,13 @@ func (v *view) drawLoading(c *screen.Canvas, now time.Time) {
 	p, t := v.p, v.theme
 	y := c.H/2 - 2
 	c.Center(0, y, c.W, "ANATOMY", screen.Fg(t.Role[Entry]).Strong())
+	if v.blocked != "" {
+		for i, ln := range wrapText(v.blocked, c.W-4) {
+			c.Center(0, y+2+i, c.W, ln, screen.Fg(p.Dim))
+		}
+		c.Center(0, c.H-2, c.W, "any key closes", screen.Fg(p.Faint))
+		return
+	}
 	c.Center(0, y+1, c.W, filepath.Base(v.root), screen.Fg(p.Fg).Strong())
 	w := min(c.W-4, 40)
 	x0 := (c.W - w) / 2
