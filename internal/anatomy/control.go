@@ -173,6 +173,9 @@ func (v *view) find(name string) *Node {
 
 // apply does what a request asks, and says what it found.
 func (v *view) apply(req Request) Reply {
+	if v.blocked != "" {
+		return Reply{Error: v.blocked}
+	}
 	if v.g == nil {
 		return Reply{Error: "the view is still reading the repository"}
 	}

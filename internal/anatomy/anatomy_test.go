@@ -464,3 +464,15 @@ func TestSwiftImportsResolveToTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestNoCodeSaysWhatIsThere(t *testing.T) {
+	got := noCode("tools", []string{"a.sh", "b/c.sh", "x.lua", "README.md", "LICENSE"})
+	for _, want := range []string{"tools", "Go", "Swift", "2 .sh", "1 .lua", "1 .md"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q has no %q", got, want)
+		}
+	}
+	if got := noCode("empty", nil); !strings.Contains(got, "no files") {
+		t.Errorf("empty folder: %q", got)
+	}
+}

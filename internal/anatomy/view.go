@@ -252,8 +252,15 @@ func (v *view) measure() {
 }
 
 func (v *view) load(g *Graph) {
+	// A folder with no code the analysis reads shows why, not an empty
+	// picture.
+	o := NewOverview(g)
+	if len(o.Units) == 0 {
+		v.blocked = noCode(filepath.Base(v.root), listFiles(v.root))
+		return
+	}
 	v.g = g
-	v.o = NewOverview(g)
+	v.o = o
 	v.top = v.o
 	v.lit = make([]float64, len(v.o.Units))
 	v.litE = make([]float64, len(v.o.Links))
@@ -299,6 +306,38 @@ func (v *view) load(g *Graph) {
 			v.enter()
 		}
 	}
+}
+
+// noCode says that a folder has no code the analysis reads: which languages
+// it reads, and the kinds of files the folder has.
+func noCode(name string, files []string) string {
+	names := []string{"Go"}
+	for _, l := range langs {
+		names = append(names, l.name)
+	}
+	reads := strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	msg := "Anatomy found no code it reads in " + name + ". It reads " + reads + "."
+	if len(files) == 0 {
+		return msg + " This folder has no files."
+	}
+	count := map[string]int{}
+	for _, f := range files {
+		if ext := strings.ToLower(filepath.Ext(f)); ext != "" {
+			count[ext]++
+		}
+	}
+	exts := make([]string, 0, len(count))
+	for e := range count {
+		exts = append(exts, e)
+	}
+	sort.Slice(exts, func(i, j int) bool {
+		return count[exts[i]] > count[exts[j]] || count[exts[i]] == count[exts[j]] && exts[i] < exts[j]
+	})
+	var has []string
+	for _, e := range exts[:min(len(exts), 4)] {
+		has = append(has, fmt.Sprintf("%d %s", count[e], e))
+	}
+	return msg + fmt.Sprintf(" This folder has %d file%s: %s.", len(files), plural(len(files)), strings.Join(has, ", "))
 }
 
 // relayout lays the overview out for the size of the pane.
