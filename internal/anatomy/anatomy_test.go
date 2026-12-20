@@ -384,3 +384,37 @@ func TestFindPrefersModulesAndRefusesScatteredLetters(t *testing.T) {
 		t.Errorf("find(nothere) = %s", n.ID)
 	}
 }
+
+func TestHistoryReplaysModulesAndImports(t *testing.T) {
+	dir := repo(t, map[string]string{
+		"go.mod":  "module example.com/app\n\ngo 1.22\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	})
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-q", "-m", "start")
+	os.MkdirAll(filepath.Join(dir, "store"), 0o755)
+	os.WriteFile(filepath.Join(dir, "store", "store.go"), []byte("package store\n\nfunc Save() {}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nimport \"example.com/app/store\"\n\nfunc main() { store.Save() }\n"), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "add the store")
+	h, err := History(dir, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 2 {
+		t.Fatalf("%d snapshots", len(h))
+	}
+	if len(h[0].Lines) != 1 || len(h[0].Links) != 0 {
+		t.Errorf("first: lines %v links %v", h[0].Lines, h[0].Links)
+	}
+	if !h[1].Links[[2]string{"m:.", "m:store"}] || h[1].Subject != "add the store" {
+		t.Errorf("second: links %v subject %q", h[1].Links, h[1].Subject)
+	}
+}

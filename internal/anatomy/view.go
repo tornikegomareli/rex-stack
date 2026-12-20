@@ -93,6 +93,14 @@ type view struct {
 	hits      []hit
 	hsel      int
 
+	// The history the Evolution mode plays.
+	history     []Snapshot
+	histReady   chan []Snapshot
+	histLoading bool
+	histAt      float64
+	histPlaying bool
+	histClock   time.Time
+
 	// The live view.
 	watch    *watcher
 	changed  map[int]time.Time // units with files that changed, and when
@@ -113,7 +121,7 @@ func rectAround(p Pt, rad float64) image.Rectangle {
 // Show opens Anatomy for the repository of the pane block.
 func Show(block string) error {
 	dir, _ := os.Getwd()
-	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, hover: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}, requests: make(chan pending)}
+	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, hover: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}, requests: make(chan pending), histReady: make(chan []Snapshot, 1)}
 	v.focused.Store(true)
 	if block != "" {
 		if place, err := rex.Locate(block); err == nil {
@@ -200,6 +208,8 @@ func (v *view) run() error {
 			v.load(g)
 		case g := <-v.watch.results:
 			v.reread(g)
+		case h := <-v.histReady:
+			v.historyLoaded(h)
 		case p := <-v.requests:
 			p.reply <- v.apply(p.req)
 			if v.answer != nil && v.answer.text != "" {
@@ -223,7 +233,7 @@ func (v *view) busy() bool {
 		return true
 	}
 	now := time.Now()
-	return v.focused.Load() && now.Before(v.flowUntil) || (v.mode == mFlow && v.playing) || now.Sub(v.born) < 3*time.Second ||
+	return v.focused.Load() && now.Before(v.flowUntil) || (v.mode == mFlow && v.playing) || (v.mode == mEvolve && (v.histPlaying || v.histLoading)) || now.Sub(v.born) < 3*time.Second ||
 		now.Sub(v.freshAt) < 1500*time.Millisecond || math.Abs(v.camTo-v.camY) > 0.5 ||
 		now.Sub(v.statusAt) < 5*time.Second || v.searching || len(v.changed) > 0 && v.mode == mLive
 }
@@ -355,7 +365,7 @@ func (v *view) key(k string) bool {
 		v.setMode(v.mode + 1)
 	case "shift+tab":
 		v.setMode(v.mode - 1)
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		v.setMode(int(k[0] - '1'))
 	}
 	switch v.mode {
@@ -400,6 +410,32 @@ func (v *view) key(k string) bool {
 			if v.fsel < len(v.findings) && v.findings[v.fsel].At.Path != "" {
 				v.openAt(v.findings[v.fsel].At)
 			}
+			return false
+		}
+	case mEvolve:
+		switch k {
+		case " ":
+			if !v.histPlaying && int(v.histAt) >= len(v.history)-1 {
+				v.histAt = 0
+			}
+			v.histPlaying = !v.histPlaying
+			v.histClock = time.Now()
+			return false
+		case ".", "]":
+			v.histPlaying = false
+			v.histAt = math.Min(float64(len(v.history)-1), math.Floor(v.histAt)+1)
+			v.worldDirty = true
+			return false
+		case ",", "[":
+			v.histPlaying = false
+			v.histAt = math.Max(0, math.Floor(v.histAt)-1)
+			v.worldDirty = true
+			return false
+		case "+", "=":
+			v.speed = math.Min(4, v.speed*1.5)
+			return false
+		case "-":
+			v.speed = math.Max(0.25, v.speed/1.5)
 			return false
 		}
 	case mLive:
@@ -619,6 +655,7 @@ func (v *view) draw() {
 	v.checkFocus(now)
 	v.poll(now)
 	v.advanceFlow(now)
+	v.advanceHistory(now)
 	if v.animate(now) || v.worldDirty {
 		v.worldDirty = false
 		v.worldAt = now
@@ -834,7 +871,7 @@ func (v *view) compose(out *bytes.Buffer, now time.Time) {
 	v.marks = v.marks[:0:0]
 	if v.mode == mFlow {
 		v.marks = v.packet(float64(cy))
-	} else if v.focused.Load() && v.born.Add(1500*time.Millisecond).Before(now) {
+	} else if v.mode != mEvolve && v.focused.Load() && v.born.Add(1500*time.Millisecond).Before(now) {
 		v.marks = v.flow(now, float64(cy), h)
 	}
 	if v.full || v.k.w != v.frame.W() || v.k.h != v.frame.H() || v.k.cols != v.area.W || v.k.rows != v.area.H {
@@ -979,6 +1016,8 @@ func (v *view) drawText(c *screen.Canvas, now time.Time) {
 		keys = [][2]string{{"↑↓", "finding"}, {"enter", "open"}, {"tab", "mode"}, {"esc", "close"}}
 	case mLive:
 		keys = [][2]string{{"←→↑↓", "move"}, {"b", "compare with now"}, {"tab", "mode"}, {"esc", "close"}}
+	case mEvolve:
+		keys = [][2]string{{"space", "play"}, {", .", "step"}, {"- +", "speed"}, {"tab", "mode"}}
 	}
 	for _, k := range keys {
 		x += c.Text(x, y, k[0], screen.Fg(p.Dim).Strong()) + 1

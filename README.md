@@ -182,7 +182,7 @@ The picture is pixels, drawn with the kitty graphics protocol, which Rex support
 | Go into a module, a file or a type; back out | `enter`; `esc` |
 | Open the source in `$EDITOR`, over the pane | `o` |
 | Find a module, file, type or function | `/` |
-| Change the mode | `tab`, or `1` to `8` |
+| Change the mode | `tab`, or `1` to `9` |
 
 Each mode answers one question on the same picture, so modules keep their places:
 
@@ -196,6 +196,7 @@ Each mode answers one question on the same picture, so modules keep their places
 | Coupling | What is tied to what? Links as wide as their calls, and each module's fan-in, fan-out and instability. |
 | Health | What deserves a look? Cycles, modules most others use, outsized modules, complex functions, hotspots, functions nothing calls, and files that change together with no link between them. Each finding names the line that shows it, and `enter` opens it. |
 | Live | What is the agent changing now? |
+| Evolution | How did the architecture grow? Sixteen commits from the branch's history play on the same picture: a module comes in with its first files, a link with its first import, and each box counts its lines then. `space` plays, `,` and `.` step. Links known only by name are not replayed. |
 
 The live view watches the repository's files. When they change, it reads the code again and shows what changed in its architecture: the modules an agent touches light up, a new link draws itself in, a removed one stays a moment as a red dash, and a new cycle is called out. A log lists each change with its place in the source, and a line adds up what changed since you opened the pane. `b` compares with now instead. You see it in every mode: a changed module has a blue mark, and the status line names each new or removed link.
 

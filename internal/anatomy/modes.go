@@ -21,10 +21,11 @@ const (
 	mCouple
 	mHealth
 	mLive
+	mEvolve
 	nModes
 )
 
-var modeNames = [nModes]string{"Architecture", "Impact", "Flow", "Hotspots", "Complexity", "Coupling", "Health", "Live"}
+var modeNames = [nModes]string{"Architecture", "Impact", "Flow", "Hotspots", "Complexity", "Coupling", "Health", "Live", "Evolution"}
 
 // modeQuestion is the question each mode answers, shown under the tabs.
 var modeQuestion = [nModes]string{
@@ -36,6 +37,7 @@ var modeQuestion = [nModes]string{
 	"What is tied to what, and how tightly?",
 	"What deserves a look?",
 	"What is the agent changing now?",
+	"How did the architecture grow?",
 }
 
 func (v *view) setMode(m int) {
@@ -48,6 +50,8 @@ func (v *view) setMode(m int) {
 	switch m {
 	case mFlow:
 		v.startFlow("")
+	case mEvolve:
+		v.startEvolution()
 	case mHealth:
 		// Findings are about modules, so Health shows the top level.
 		if len(v.crumbs) > 0 {
@@ -154,6 +158,8 @@ func (v *view) modeTarget() ([]float64, []float64) {
 		}
 	case mHot, mComplex, mCouple:
 		all()
+	case mEvolve:
+		v.evolveTarget(units, links)
 	case mLive:
 		all()
 		if len(v.changed) > 0 {
@@ -259,6 +265,8 @@ func (v *view) dress() {
 				s.Badge[i] = fmt.Sprintf("in %d out %d", ca, ce)
 			}
 		}
+	case mEvolve:
+		v.evolveDress()
 	case mLive:
 		s.Tint, s.TintCol = make([]float64, n), t.Role[Network]
 		for u, at := range v.changed {
@@ -578,6 +586,8 @@ func (v *view) drawModeInspector(c *screen.Canvas, r screen.Rect) bool {
 		}
 	case mLive:
 		v.drawLive(c, r)
+	case mEvolve:
+		v.drawEvolution(c, r)
 	default:
 		return false
 	}

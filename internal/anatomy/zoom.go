@@ -43,8 +43,8 @@ func (v *view) enter() {
 		}
 	}
 	v.crumbs = append(v.crumbs, crumb{name: u.Name, members: members, focusID: u.ID, camY: v.camY})
-	if v.mode == mHealth {
-		v.mode = mArch
+	if v.mode == mHealth || v.mode == mEvolve {
+		v.mode = mArch // both are about modules
 	}
 	v.switchLevel("")
 }
