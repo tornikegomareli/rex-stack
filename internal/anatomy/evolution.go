@@ -64,27 +64,36 @@ func History(root string, n int) ([]Snapshot, error) {
 		}
 		picked = append(picked, commits[i])
 	}
+	r := &replay{root: root, specs: map[string][]string{}}
 	for i := range picked {
-		if err := readSnapshot(root, &picked[i]); err != nil {
+		if err := r.read(&picked[i]); err != nil {
 			return nil, err
 		}
 	}
 	return picked, nil
 }
 
+// replay reads snapshots in order. It keeps what each file imports, so a
+// commit costs reading only the files that changed since the last one.
+type replay struct {
+	root  string
+	last  string              // the commit read last
+	specs map[string][]string // what each file imports, as written
+}
+
 var goModule = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
-// readSnapshot lists the files of a commit, with their sizes, and reads the
-// imports of the ones whose imports name files.
-func readSnapshot(root string, s *Snapshot) error {
-	out, err := exec.Command("git", "-C", root, "ls-tree", "-r", "-l", s.Commit).Output()
+// read lists the files of a commit with their sizes, reads the imports of
+// the files that changed, and resolves every import against the files of
+// that commit.
+func (r *replay) read(s *Snapshot) error {
+	out, err := exec.Command("git", "-C", r.root, "ls-tree", "-r", "-l", s.Commit).Output()
 	if err != nil {
 		return err
 	}
 	s.Lines, s.Links = map[string]int{}, map[[2]string]bool{}
 	has := map[string]bool{}
 	var files []string
-	goMods := map[string]string{} // module path to its folder
 	for _, line := range strings.Split(string(out), "\n") {
 		tab := strings.IndexByte(line, '\t')
 		if tab < 0 {
@@ -107,12 +116,62 @@ func readSnapshot(root string, s *Snapshot) error {
 		s.Lines["m:"+filepath.Dir(path)] += max(1, size/40)
 		files = append(files, path)
 	}
-	contents := catFiles(root, s.Commit, files)
-	for path, data := range contents {
-		if filepath.Base(path) == "go.mod" {
-			if m := goModule.FindSubmatch(data); m != nil {
-				goMods[string(m[1])] = filepath.Dir(path)
+	// Only the files that changed since the last commit read are read.
+	want := files
+	if r.last != "" {
+		if diff, err := exec.Command("git", "-C", r.root, "diff", "--name-only", "--no-renames", r.last, s.Commit).Output(); err == nil {
+			changed := map[string]bool{}
+			for _, f := range strings.Split(strings.TrimSpace(string(diff)), "\n") {
+				changed[f] = true
 			}
+			want = nil
+			for _, f := range files {
+				if changed[f] {
+					want = append(want, f)
+				}
+			}
+		}
+	}
+	for f := range r.specs {
+		if !has[f] {
+			delete(r.specs, f)
+		}
+	}
+	for path, data := range catFiles(r.root, s.Commit, want) {
+		switch {
+		case filepath.Base(path) == "go.mod":
+			r.specs[path] = nil
+			if m := goModule.FindSubmatch(data); m != nil {
+				r.specs[path] = []string{string(m[1])}
+			}
+		case filepath.Ext(path) == ".go":
+			f, err := parser.ParseFile(token.NewFileSet(), path, data, parser.ImportsOnly)
+			if err != nil {
+				continue
+			}
+			var specs []string
+			for _, imp := range f.Imports {
+				specs = append(specs, strings.Trim(imp.Path.Value, `"`))
+			}
+			r.specs[path] = specs
+		default:
+			l := langOf(path)
+			if l == nil || l.imports == nil {
+				continue
+			}
+			var specs []string
+			for _, line := range strings.Split(string(data), "\n") {
+				for _, m := range l.imports.FindAllStringSubmatch(line, -1) {
+					specs = append(specs, firstGroup(m))
+				}
+			}
+			r.specs[path] = specs
+		}
+	}
+	goMods := map[string]string{} // Go module path to its folder
+	for path, specs := range r.specs {
+		if filepath.Base(path) == "go.mod" && len(specs) == 1 {
+			goMods[specs[0]] = filepath.Dir(path)
 		}
 	}
 	var manifests []string
@@ -121,20 +180,14 @@ func readSnapshot(root string, s *Snapshot) error {
 			manifests = append(manifests, f)
 		}
 	}
-	pkgs := workspace(root, manifests, has)
-	for path, data := range contents {
+	pkgs := workspace(r.root, manifests, has)
+	for path, specs := range r.specs {
 		from := "m:" + filepath.Dir(path)
 		if filepath.Ext(path) == ".go" {
-			f, err := parser.ParseFile(token.NewFileSet(), path, data, parser.ImportsOnly)
-			if err != nil {
-				continue
-			}
-			for _, imp := range f.Imports {
-				ip := strings.Trim(imp.Path.Value, `"`)
+			for _, ip := range specs {
 				for mod, dir := range goMods {
 					if ip == mod || strings.HasPrefix(ip, mod+"/") {
-						to := "m:" + filepath.Clean(filepath.Join(dir, strings.TrimPrefix(ip, mod)))
-						if to != from {
+						if to := "m:" + filepath.Clean(filepath.Join(dir, strings.TrimPrefix(ip, mod))); to != from {
 							s.Links[[2]string{from, to}] = true
 						}
 					}
@@ -143,18 +196,17 @@ func readSnapshot(root string, s *Snapshot) error {
 			continue
 		}
 		l := langOf(path)
-		if l == nil || l.imports == nil || l.resolve == nil {
+		if l == nil || l.resolve == nil {
 			continue
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			for _, m := range l.imports.FindAllStringSubmatch(line, -1) {
-				target := l.resolve(path, firstGroup(m), func(f string) bool { return has[f] }, pkgs)
-				if to := "m:" + filepath.Dir(target); target != "" && to != from {
-					s.Links[[2]string{from, to}] = true
-				}
+		for _, spec := range specs {
+			target := l.resolve(path, spec, func(f string) bool { return has[f] }, pkgs)
+			if to := "m:" + filepath.Dir(target); target != "" && to != from {
+				s.Links[[2]string{from, to}] = true
 			}
 		}
 	}
+	r.last = s.Commit
 	return nil
 }
 

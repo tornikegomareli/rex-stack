@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tornikegomareli/rex-stack/internal/rex"
@@ -36,8 +37,8 @@ type watcher struct {
 	results   chan *Graph
 	baseLinks map[[2]string]Ref // links at the baseline, by unit IDs
 	baseAt    time.Time
-	touched   map[string]bool // files changed since the baseline
-	agents    []agent         // the agents in the repository's panes
+	touched   map[string]bool         // files changed since the baseline
+	agents    atomic.Pointer[[]agent] // the agents in the repository's panes
 	agentsAt  time.Time
 }
 
@@ -76,7 +77,9 @@ func (v *view) poll(now time.Time) {
 	if w == nil || v.g == nil {
 		return
 	}
-	if now.Sub(w.lastScan) >= time.Second {
+	// Once a second, or less often in a large repository, where each look
+	// costs a moment.
+	if now.Sub(w.lastScan) >= time.Second+time.Duration(len(w.mtimes)/4000)*time.Second {
 		w.lastScan = now
 		first := len(w.mtimes) == 0
 		if first {
@@ -121,7 +124,10 @@ func (v *view) poll(now time.Time) {
 	}
 	if now.Sub(w.agentsAt) > 4*time.Second && v.mode == mLive {
 		w.agentsAt = now
-		go func() { w.agents = agentsIn(v.root) }()
+		go func() {
+			a := agentsIn(v.root)
+			w.agents.Store(&a)
+		}()
 	}
 	if !w.reading && !w.lastTouch.IsZero() && now.Sub(w.lastTouch) > 1200*time.Millisecond {
 		w.reading = true
@@ -385,7 +391,11 @@ func (v *view) drawLive(c *screen.Canvas, r screen.Rect) {
 	c.Set(x, y, '●', screen.Fg(t.Role[Decode]))
 	x += 2
 	x += c.Text(x, y, "watching "+filepath.Base(v.root), screen.Fg(p.Fg), r.W-2)
-	for _, a := range w.agents {
+	var agents []agent
+	if p := w.agents.Load(); p != nil {
+		agents = *p
+	}
+	for _, a := range agents {
 		col := p.Dim
 		switch a.state {
 		case "working":

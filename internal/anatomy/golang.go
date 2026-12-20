@@ -89,7 +89,8 @@ func analyzeGo(g *Graph, files []string) {
 		cfg := &packages.Config{
 			Dir:  filepath.Join(g.Root, dir),
 			Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedModule,
-			Env:  append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off"),
+			// Read only: the go command must not change go.mod or go.sum.
+			Env: append(os.Environ(), "GOFLAGS=-mod=readonly"),
 		}
 		pkgs, err := packages.Load(cfg, "./...")
 		if err != nil {
