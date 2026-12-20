@@ -174,9 +174,17 @@ func (s *Scene) drawLink(r *Raster, li int) {
 	} else {
 		r.Line(path, w, col, 1)
 	}
+	// While a link draws itself in, its head is a light, so the eye sees
+	// which way it runs.
+	if grown < 1 && len(path) > 0 {
+		head := path[len(path)-1]
+		r.Glow(head, s.px(0.7), t.Role[Entry], 0.5*(1-grown*0.6))
+		r.Dot(head, s.px(0.12), t.Role[Entry].Mix(t.Fg, 0.5), 1)
+		return
+	}
 	// A pad where the link meets the box it depends on, as on a circuit
 	// board.
-	if grown < 1 || len(path) == 0 {
+	if len(path) == 0 {
 		return
 	}
 	end := path[len(path)-1]

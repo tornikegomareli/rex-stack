@@ -2,6 +2,7 @@ package anatomy
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"sort"
 	"strings"
@@ -367,6 +368,21 @@ func (v *view) packet(camY float64) []rectT {
 		p, _ := Along(path, e)
 		p.Y -= camY
 		v.frame.Dot(p, v.unit*0.2, col.Mix(v.theme.Fg, 0.5), 1)
+		// The data the call carries rides beside the light: what goes in
+		// and what comes back.
+		if len(st.Carries) > 0 {
+			label := strings.Join(st.Carries, "  ")
+			size := v.unit * 0.62
+			w := v.fonts.Measure(Mono, size, label, 0)
+			at := Pt{p.X + v.unit*0.6, p.Y - v.unit*0.35}
+			if at.X+w > float64(v.frame.W())-4 {
+				at.X = p.X - v.unit*0.6 - w
+			}
+			box := Box{at.X - v.unit*0.25, at.Y - size*0.95, w + v.unit*0.5, size * 1.35}
+			v.frame.Rect(box, v.unit*0.2, v.theme.Bg, 0.85)
+			v.frame.Text(v.fonts, Mono, size, at.X, at.Y, label, col.Mix(v.theme.Fg, 0.4), 1, 0)
+			marks = append(marks, image.Rect(int(box.X)-1, int(box.Y)-1, int(box.X+box.W)+2, int(box.Y+box.H)+2))
+		}
 		return marks
 	}
 	if b < 0 {
