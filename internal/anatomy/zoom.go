@@ -43,6 +43,9 @@ func (v *view) enter() {
 		}
 	}
 	v.crumbs = append(v.crumbs, crumb{name: u.Name, members: members, focusID: u.ID, camY: v.camY})
+	if v.mode == mHealth {
+		v.mode = mArch
+	}
 	v.switchLevel("")
 }
 
@@ -82,7 +85,7 @@ func (v *view) switchLevel(focusID string) {
 	if v.mode == mFlow {
 		v.startFlow("")
 	}
-	if v.mode == mHealth {
+	if v.mode == mHealth && len(v.crumbs) == 0 {
 		v.findings = Findings(v.g, v.o)
 		v.pickFinding(0)
 	}

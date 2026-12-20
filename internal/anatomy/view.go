@@ -36,7 +36,8 @@ type view struct {
 	self  string // this pane's block, to know when it has the focus
 
 	g       *Graph
-	o       *Overview
+	o       *Overview // the level shown
+	top     *Overview // the modules, which the live view compares
 	ready   chan *Graph
 	started time.Time
 
@@ -237,6 +238,7 @@ func (v *view) measure() {
 func (v *view) load(g *Graph) {
 	v.g = g
 	v.o = NewOverview(g)
+	v.top = v.o
 	v.lit = make([]float64, len(v.o.Units))
 	v.litE = make([]float64, len(v.o.Links))
 	for i := range v.lit {

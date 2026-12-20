@@ -49,6 +49,11 @@ func (v *view) setMode(m int) {
 	case mFlow:
 		v.startFlow("")
 	case mHealth:
+		// Findings are about modules, so Health shows the top level.
+		if len(v.crumbs) > 0 {
+			v.crumbs = nil
+			v.switchLevel("")
+		}
 		if v.findings == nil {
 			v.findings = Findings(v.g, v.o)
 		}

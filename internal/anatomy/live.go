@@ -60,7 +60,7 @@ func linkSet(o *Overview) map[[2]string]Ref {
 // rebase makes now the moment the live view compares with.
 func (v *view) rebase() {
 	w := v.watch
-	w.baseLinks = linkSet(v.o)
+	w.baseLinks = linkSet(v.top)
 	w.baseAt = time.Now()
 	w.touched = map[string]bool{}
 	v.newLinks = map[int]bool{}
@@ -153,9 +153,10 @@ func (v *view) reread(g *Graph) {
 	if g == nil {
 		return
 	}
-	oldLinks := linkSet(v.o)
+	// Changes are told at the level of modules, whatever level is shown.
+	oldLinks, oldLevel := linkSet(v.top), linkSet(v.o)
 	oldCycles := map[string]bool{}
-	for _, u := range v.o.Units {
+	for _, u := range v.top.Units {
 		if u.Cycle > 0 {
 			oldCycles[u.ID] = true
 		}
@@ -169,9 +170,13 @@ func (v *view) reread(g *Graph) {
 		changedIDs[v.o.Units[u].ID] = at
 	}
 	v.g = g
-	v.o = v.build()
+	v.top = NewOverview(g)
+	v.o = v.top
+	if len(v.crumbs) > 0 {
+		v.o = v.build()
+	}
 	v.findings = nil
-	newLinks := linkSet(v.o)
+	newLinks := linkSet(v.top)
 	now := time.Now()
 	for k, at := range newLinks {
 		if _, ok := oldLinks[k]; !ok {
@@ -184,7 +189,7 @@ func (v *view) reread(g *Graph) {
 			v.ghosts = append(v.ghosts, ghost{from: k[0], to: k[1], at: now})
 		}
 	}
-	for _, u := range v.o.Units {
+	for _, u := range v.top.Units {
 		if u.Cycle > 0 && !oldCycles[u.ID] {
 			v.addEvent(event{at: now, mark: "!", text: u.Name + " is now in a cycle"})
 		}
@@ -206,20 +211,19 @@ func (v *view) reread(g *Graph) {
 	v.lit = make([]float64, len(v.o.Units))
 	v.litE = make([]float64, len(v.o.Links))
 	v.relayout()
-	// Links that are new since the last reading draw themselves in.
-	v.fresh = map[int]bool{}
+	// Links that are new since the last reading draw themselves in, and in
+	// the overview of modules, links new since the baseline keep a color.
+	v.fresh, v.newLinks = map[int]bool{}, map[int]bool{}
 	for li, lk := range v.o.Links {
-		if _, ok := oldLinks[[2]string{v.o.Units[lk.From].ID, v.o.Units[lk.To].ID}]; !ok {
+		k := [2]string{v.o.Units[lk.From].ID, v.o.Units[lk.To].ID}
+		if _, ok := oldLevel[k]; !ok {
 			v.fresh[li] = true
 		}
-	}
-	v.freshAt = now
-	v.newLinks = map[int]bool{}
-	for li, lk := range v.o.Links {
-		if _, ok := v.watch.baseLinks[[2]string{v.o.Units[lk.From].ID, v.o.Units[lk.To].ID}]; !ok {
+		if _, ok := v.watch.baseLinks[k]; !ok && len(v.crumbs) == 0 {
 			v.newLinks[li] = true
 		}
 	}
+	v.freshAt = now
 	if v.mode == mFlow {
 		v.startFlow(v.flowFrom)
 	}
@@ -232,7 +236,7 @@ type ghost struct {
 }
 
 func (v *view) unitName(id string) string {
-	for _, u := range v.o.Units {
+	for _, u := range v.top.Units {
 		if u.ID == id {
 			return u.Name
 		}
@@ -332,7 +336,7 @@ func (v *view) drawLive(c *screen.Canvas, r screen.Rect) {
 	y++
 	added, removed := 0, 0
 	base := w.baseLinks
-	now := linkSet(v.o)
+	now := linkSet(v.top)
 	for k := range now {
 		if _, ok := base[k]; !ok {
 			added++
@@ -344,7 +348,7 @@ func (v *view) drawLive(c *screen.Canvas, r screen.Rect) {
 		}
 	}
 	cycles := 0
-	for _, u := range v.o.Units {
+	for _, u := range v.top.Units {
 		if u.Cycle > 0 {
 			cycles++
 		}
