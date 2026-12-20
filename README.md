@@ -20,6 +20,7 @@ I came to Rex from herdr, so `ctrl+p` is my prefix for everything: I press `ctrl
 | [Monitor](#agent-monitor) | What each agent uses of the machine | `ctrl+p m` | `ctrl+alt+shift+m` |
 | [Agent Undo](#agent-undo) | What a command would destroy, and the files back with one key | `ctrl+p u` | `ctrl+alt+shift+u` |
 | [Skills](#skills) | Search an agent's skills, and put the ones you pick in its prompt | `ctrl+p /` | `ctrl+alt+shift+k` |
+| [Anatomy](#anatomy) | How the code works, drawn live, with what an agent changes | `ctrl+p x` | `ctrl+alt+shift+x` |
 | [Review](#review-claude-codes-edits) | Accept or reject each edit of Claude Code | `ctrl+p a` | `ctrl+alt+shift+i` |
 | [Checkpoints](#checkpoints) | A checkpoint after every agent turn | `ctrl+p c` | `ctrl+alt+shift+z` |
 | [Files](#browse-files) | A file tree that opens files in nvim | `ctrl+p e` | `ctrl+alt+shift+e` |
@@ -169,6 +170,43 @@ Turn it on once with "Agent Undo: Watch Claude Code" in the command palette, or 
 
 Claude Code counts how often you use each skill, and the pane reads its counts. For Codex and pi, it reads their sessions and counts the ones that loaded each skill. The first time takes a few seconds, and after that it reads only the sessions that changed.
 
+## Anatomy
+
+`ctrl+p x` draws, beside the pane you pressed it in, how the code of that pane's repository is built. Modules come up in strata: the entry at the top, the modules each one uses below it, the foundations at the bottom. Links run between them as on a circuit board. Each module's links leave it by one trunk and share its buses, and dots move along them toward what is called, more dots where there are more calls. A box shows a module's name, its size, its roles, and a strip of its files, warmer for files that changed more often.
+
+The picture is pixels, drawn with the kitty graphics protocol, which Rex supports. The panel under it says what the focused module is, with the first sentence of its doc comment, the lines that give it each role, and what it uses and what uses it, each with the place in the source.
+
+| | Keys |
+| --- | --- |
+| Move between modules | `←` `→` `↑` `↓`, or click |
+| Go into a module, a file or a type; back out | `enter`; `esc` |
+| Open the source in `$EDITOR`, over the pane | `o` |
+| Find a module, file, type or function | `/` |
+| Change the mode | `tab`, or `1` to `8` |
+
+Each mode answers one question on the same picture, so modules keep their places:
+
+| Mode | Question |
+| --- | --- |
+| Architecture | How is this system organized? |
+| Impact | What could a change here reach? Up in amber, what uses it; down in blue, what it needs, with the steps on each box. |
+| Flow | What happens when this runs? A light follows the calls from the module's entry, or from a function you find with `/`, in the order the source makes them. `space` plays and pauses, `,` and `.` step, `-` and `+` change the speed. |
+| Hotspots | Where does the code change most? From the last year of Git history. |
+| Complexity | Where is it hard to follow? Branches for every 100 lines, and the functions with the most. |
+| Coupling | What is tied to what? Links as wide as their calls, and each module's fan-in, fan-out and instability. |
+| Health | What deserves a look? Cycles, modules most others use, outsized modules, complex functions, hotspots, functions nothing calls, and files that change together with no link between them. Each finding names the line that shows it, and `enter` opens it. |
+| Live | What is the agent changing now? |
+
+The live view watches the repository's files. When they change, it reads the code again and shows what changed in its architecture: the modules an agent touches light up, a new link draws itself in, a removed one stays a moment as a red dash, and a new cycle is called out. A log lists each change with its place in the source, and a line adds up what changed since you opened the pane. `b` compares with now instead. You see it in every mode: a changed module has a blue mark, and the status line names each new or removed link.
+
+What the analysis knows depends on the language, and each edge records how it is known:
+
+- **Go**: the type checker resolves every call and type use, so calls, data passed between functions (the types of their arguments and results), functions nothing calls, and interfaces with their implementations are exact.
+- **Swift, TypeScript and JavaScript, Python, Rust, Kotlin and Java**: imports are resolved to files, and declarations are read from the syntax. Uses of types and calls of functions are matched by name; a link known only by a name is dashed.
+- **Roles** come from the libraries code calls: `URLSession`, `fetch` or `net/http` is network; `JSONDecoder` or `encoding/json` is encoding; `FileManager`, `os.WriteFile` or SQL is storage; SwiftUI views or React is interface; `@Observable` or `useState` is state; `exec` or `Process` is processes; `main` or `@main` is the entry.
+
+Flow is a static path: what the source says can happen, in order, not a record of a run. Anatomy has no runtime traces yet. It leaves tests, dependencies, builds and generated code out.
+
 ## Review Claude Code's edits
 
 `ctrl+p a` starts Claude Code in a new pane, with Rex as its IDE. Each edit that Claude Code wants to make opens as a diff in a floating pane.
@@ -305,6 +343,7 @@ rexd install tornikegomareli/rex-stack/github    # one part
 | TUIs | `rexd install tornikegomareli/rex-stack/tui` |
 | Snapshots | `rexd install tornikegomareli/rex-stack/snapshot` |
 | Resume | `rexd install tornikegomareli/rex-stack/resume` |
+| Anatomy | `rexd install tornikegomareli/rex-stack/anatomy` |
 
 rexd refuses a part while the whole stack is installed, and the other way round, because both would load the same keys.
 

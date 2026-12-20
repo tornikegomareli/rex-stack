@@ -5,7 +5,7 @@
 local plugin = rexd.plugin
 local opts = plugin.options or {}
 
-for _, part in ipairs({ "ide", "checkpoints", "files", "monitor", "github", "snapshot", "tui", "undo", "skills" }) do
+for _, part in ipairs({ "ide", "checkpoints", "files", "monitor", "github", "snapshot", "tui", "undo", "skills", "anatomy" }) do
   if opts[part] ~= false then
     require("rexstack." .. part)(plugin)
   end
