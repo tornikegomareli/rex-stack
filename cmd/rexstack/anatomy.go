@@ -2,10 +2,13 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"image/png"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tornikegomareli/rex-stack/internal/anatomy"
@@ -13,12 +16,27 @@ import (
 )
 
 // anatomyCmd runs rexstack anatomy: with a pane's block, the view of that
-// pane's repository; alone, of this folder's; dump DIR prints what the
-// analysis found, and render DIR OUT.png draws the overview.
+// pane's repository; alone, of this folder's; show drives an open view;
+// dump DIR prints what the analysis found, and render DIR OUT.png draws the
+// overview.
 func anatomyCmd(args []string) error {
 	if len(args) == 0 {
 		// The repository of the current folder, in this terminal.
 		return anatomy.Show("")
+	}
+	if args[0] == "show" {
+		return showCmd(args[1:])
+	}
+	if len(args) == 1 && args[0] == "setup" {
+		bin, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		dirs, err := anatomy.Setup(bin)
+		for _, d := range dirs {
+			fmt.Println("wrote", filepath.Join(d, "SKILL.md"))
+		}
+		return err
 	}
 	if len(args) == 2 && args[0] == "dump" {
 		start := time.Now()
@@ -35,7 +53,44 @@ func anatomyCmd(args []string) error {
 	if len(args) >= 3 && args[0] == "render" {
 		return render(args[1], args[2], args[3:])
 	}
-	return errors.New("usage: rexstack anatomy [BLOCK] | dump DIR | render DIR OUT.png [COLSxROWS]")
+	return errors.New("usage: rexstack anatomy [BLOCK] | show [flags] | setup | dump DIR | render DIR OUT.png [COLSxROWS]")
+}
+
+// showCmd drives the open view of the current folder's repository: an agent
+// uses it to answer a question with the picture.
+func showCmd(args []string) error {
+	fs := flag.NewFlagSet("rexstack anatomy show", flag.ContinueOnError)
+	var req anatomy.Request
+	var light string
+	dir := fs.String("dir", ".", "a folder in the repository")
+	fs.StringVar(&req.Focus, "focus", "", "a module, file, type or function to go to")
+	fs.StringVar(&req.Flow, "flow", "", "a function whose calls to follow, in Flow")
+	fs.StringVar(&req.Mode, "mode", "", "a mode: architecture, impact, flow, hotspots, complexity, coupling, health, live")
+	fs.StringVar(&light, "light", "", "parts to light, by name or path, separated by commas")
+	fs.StringVar(&req.Say, "say", "", "an answer to show under the picture")
+	fs.BoolVar(&req.Clear, "clear", false, "remove the answer and the lights")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	for _, s := range strings.Split(light, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			req.Light = append(req.Light, s)
+		}
+	}
+	rep, err := anatomy.Send(*dir, req)
+	if err != nil {
+		return err
+	}
+	for _, f := range rep.Found {
+		fmt.Println("found", f)
+	}
+	for _, m := range rep.Missing {
+		fmt.Println("not found", m)
+	}
+	if rep.Error != "" {
+		return errors.New(rep.Error)
+	}
+	return nil
 }
 
 // render draws the overview of DIR as a pane of COLSxROWS cells would, in a

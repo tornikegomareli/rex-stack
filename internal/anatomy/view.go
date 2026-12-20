@@ -81,6 +81,10 @@ type view struct {
 	flowFrom  string
 	stepClock time.Time
 
+	// Requests from rexstack anatomy show, and the answer they left.
+	requests chan pending
+	answer   *answer
+
 	// Levels gone into, and the search.
 	crumbs    []crumb
 	searching bool
@@ -108,7 +112,7 @@ func rectAround(p Pt, rad float64) image.Rectangle {
 // Show opens Anatomy for the repository of the pane block.
 func Show(block string) error {
 	dir, _ := os.Getwd()
-	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, hover: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}}
+	v := &view{p: screen.LoadPalette(), ready: make(chan *Graph, 1), focus: -1, hover: -1, self: os.Getenv("REX_BLOCK"), speed: 1, watch: newWatcher(), changed: map[int]time.Time{}, requests: make(chan pending)}
 	v.focused.Store(true)
 	if block != "" {
 		if place, err := rex.Locate(block); err == nil {
@@ -170,6 +174,7 @@ func (v *view) run() error {
 		os.Stdout.Write(out.Bytes())
 		t.Close()
 	}()
+	defer v.listen()()
 	events := make(chan any, 64)
 	go t.Read(events)
 	winch := make(chan os.Signal, 1)
@@ -194,6 +199,11 @@ func (v *view) run() error {
 			v.load(g)
 		case g := <-v.watch.results:
 			v.reread(g)
+		case p := <-v.requests:
+			p.reply <- v.apply(p.req)
+			if v.answer != nil && v.answer.text != "" {
+				v.say("the agent answered below")
+			}
 		case <-tick.C:
 			ticks++
 			if !v.busy() && ticks%8 != 0 {
@@ -320,6 +330,11 @@ func (v *view) key(k string) bool {
 	case "ctrl+c", "q":
 		return true
 	case "esc":
+		if v.answer != nil {
+			v.answer = nil
+			v.worldDirty = true
+			return false
+		}
 		if len(v.crumbs) == 0 {
 			return true
 		}
@@ -963,6 +978,32 @@ func (v *view) drawText(c *screen.Canvas, now time.Time) {
 	}
 }
 
+// drawAnswer writes what the agent said, and the parts it lit.
+func (v *view) drawAnswer(c *screen.Canvas, r screen.Rect) {
+	p, t := v.p, v.theme
+	y := r.Y + 1
+	c.Set(r.X, y, '●', screen.Fg(t.Role[Decode]))
+	c.Text(r.X+2, y, "from the agent", screen.Fg(t.Role[Decode]))
+	c.Right(r.X+r.W, y, "esc clears", screen.Fg(p.Faint))
+	y++
+	for _, ln := range wrapText(v.answer.text, r.W) {
+		if y >= r.Y+r.H-1 {
+			break
+		}
+		c.Text(r.X, y, ln, screen.Fg(p.Fg))
+		y++
+	}
+	var names []string
+	for _, id := range v.answer.nodes {
+		if n := v.g.Nodes[id]; n != nil {
+			names = append(names, n.Name)
+		}
+	}
+	if len(names) > 0 && y < r.Y+r.H {
+		c.Text(r.X, y, "lit: "+strings.Join(names, ", "), screen.Fg(p.Faint), r.W)
+	}
+}
+
 // drawTabs writes the modes, the current one lit, on row y; in a narrow
 // pane only the current one, with its number.
 func (v *view) drawTabs(c *screen.Canvas, y int) {
@@ -997,6 +1038,10 @@ func (v *view) drawTabs(c *screen.Canvas, y int) {
 // links to, with the places in the source that show it.
 func (v *view) drawInspector(c *screen.Canvas, r screen.Rect) {
 	p, t := v.p, v.theme
+	if v.answer != nil && v.answer.text != "" {
+		v.drawAnswer(c, r)
+		return
+	}
 	ui := v.focus
 	if v.hover >= 0 && v.hover < len(v.o.Units) {
 		ui = v.hover

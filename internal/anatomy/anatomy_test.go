@@ -366,3 +366,21 @@ func TestCacheGivesTheSameGraph(t *testing.T) {
 		t.Error("the cache hid a change")
 	}
 }
+
+func TestFindPrefersModulesAndRefusesScatteredLetters(t *testing.T) {
+	g := NewGraph("/x")
+	g.Add(&Node{ID: "m:internal/rex", Kind: Module, Name: "rex", Path: "internal/rex"})
+	g.Add(&Node{ID: "m:cmd/rexstack", Kind: Module, Name: "rexstack", Path: "cmd/rexstack"})
+	g.Add(&Node{ID: "f:internal/rex/rex.go", Kind: File, Name: "rex.go", Parent: "m:internal/rex", Path: "internal/rex/rex.go"})
+	g.Add(&Node{ID: "fn:where", Kind: Func, Name: "HunkNote.where", Parent: "f:internal/rex/rex.go", Path: "internal/rex/rex.go"})
+	v := &view{g: g}
+	cases := map[string]string{"rex": "m:internal/rex", "internal/rex": "m:internal/rex", "rex.go": "f:internal/rex/rex.go", "where": "fn:where"}
+	for q, want := range cases {
+		if n := v.find(q); n == nil || n.ID != want {
+			t.Errorf("find(%q) = %v, want %s", q, n, want)
+		}
+	}
+	if n := v.find("nothere"); n != nil {
+		t.Errorf("find(nothere) = %s", n.ID)
+	}
+}

@@ -160,7 +160,10 @@ func (v *view) modeTarget() ([]float64, []float64) {
 			}
 		}
 	default:
-		return v.litTarget()
+		units, links = v.litTarget()
+		if v.answer != nil {
+			v.answerTarget(units, links)
+		}
 	}
 	return units, links
 }
@@ -413,14 +416,19 @@ func (v *view) drawModeInspector(c *screen.Canvas, r screen.Rect) bool {
 			return true
 		}
 		start := v.g.Nodes[v.flowFrom]
-		x := line(r.X, "When ", screen.Fg(p.Dim))
-		x += line(r.X+x, start.Name, screen.Fg(p.Fg).Strong())
-		x += line(r.X+x, " runs", screen.Fg(p.Dim))
 		state := "playing"
 		if !v.playing {
 			state = "paused"
 		}
-		c.Right(r.X+r.W, y, fmt.Sprintf("%d/%d  %s  %.1f×", int(v.stepAt)+1, len(v.steps), state, v.speed), screen.Fg(p.Faint))
+		count := fmt.Sprintf("%d/%d  %s  %.1f×", int(v.stepAt)+1, len(v.steps), state, v.speed)
+		if len(count)+len(start.Name)+14 > r.W {
+			count = fmt.Sprintf("%d/%d", int(v.stepAt)+1, len(v.steps))
+		}
+		room := r.W - len(count) - 2
+		x := c.Text(r.X, y, "When ", screen.Fg(p.Dim), room)
+		x += c.Text(r.X+x, y, start.Name, screen.Fg(p.Fg).Strong(), room-x)
+		c.Text(r.X+x, y, " runs", screen.Fg(p.Dim), room-x)
+		c.Right(r.X+r.W, y, count, screen.Fg(p.Faint))
 		y++
 		cur := min(len(v.steps)-1, int(v.stepAt))
 		first := max(0, min(cur-2, len(v.steps)-(r.H-3)))
