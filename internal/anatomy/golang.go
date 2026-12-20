@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -79,12 +80,31 @@ func goModules(files []string) []string {
 // analyzeGo reads the Go modules in the repository with the type checker. It
 // knows the packages, files, types and functions, and resolves each call and
 // type reference.
+// goDirs are where the go command is usually installed.
+var goDirs = []string{"/opt/homebrew/bin", "/usr/local/go/bin", "/usr/local/bin"}
+
+// goOnPath puts the go command on PATH when it is missing: a pane that Rex
+// starts without a shell has a short PATH. The loader looks go up on this
+// program's PATH, so the change goes here and not in the loader's Env.
+func goOnPath() {
+	if _, err := exec.LookPath("go"); err == nil {
+		return
+	}
+	for _, dir := range goDirs {
+		if _, err := os.Stat(filepath.Join(dir, "go")); err == nil {
+			os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			return
+		}
+	}
+}
+
 func analyzeGo(g *Graph, files []string) {
 	dirs := goModules(files)
 	if len(dirs) == 0 {
 		return
 	}
 	g.Levels["Go"] = Semantic
+	goOnPath()
 	for _, dir := range dirs {
 		cfg := &packages.Config{
 			Dir:  filepath.Join(g.Root, dir),

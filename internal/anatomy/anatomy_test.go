@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -86,6 +87,28 @@ func Save(i Item) error {
 	}
 	if g.Nodes["m:store"].Doc != "Package store keeps items on disk." {
 		t.Errorf("doc %q", g.Nodes["m:store"].Doc)
+	}
+}
+
+// A pane that Rex starts without a shell has a short PATH, with no go on it.
+func TestGoWithAShortPath(t *testing.T) {
+	if !slices.ContainsFunc(goDirs, func(d string) bool {
+		_, err := os.Stat(filepath.Join(d, "go"))
+		return err == nil
+	}) {
+		t.Skip("go is not in a usual place")
+	}
+	dir := repo(t, map[string]string{
+		"go.mod":  "module example.com/app\n\ngo 1.22\n",
+		"main.go": "package main\n\nfunc main() { run() }\n\nfunc run() {}\n",
+	})
+	t.Setenv("PATH", "/usr/bin:/bin")
+	g, err := Analyze(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edge(g, "fn:example.com/app.main", "fn:example.com/app.run", Calls) == nil {
+		t.Fatalf("no call main -> run, partial %v", g.Partial)
 	}
 }
 
