@@ -673,6 +673,10 @@ func (v *view) draw() {
 			v.scene.Changed[u] = true
 		}
 		v.scene.Ghosts = v.ghostPaths(now)
+		v.scene.Touched = map[string]bool{}
+		for path := range v.watch.touched {
+			v.scene.Touched["f:"+path] = true
+		}
 		v.dress()
 		v.scene.Lit, v.scene.LitE, v.scene.Dim = v.lit, v.litE, 0.62
 		v.scene.DrawBase(v.world)

@@ -164,11 +164,20 @@ func (v *view) modeTarget() ([]float64, []float64) {
 	case mLive:
 		all()
 		if len(v.changed) > 0 {
+			// The changed modules, and dimmer what could feel the change:
+			// the modules that use them.
+			reach := v.changeReach()
 			for i := range units {
-				units[i] = 0.25
+				units[i] = 0.22
+				if _, ok := reach[i]; ok {
+					units[i] = 0.6
+				}
 			}
 			for u := range v.changed {
 				units[u] = 1
+			}
+			for li, lk := range v.o.Links {
+				links[li] = math.Min(units[lk.From], units[lk.To])
 			}
 		}
 	default:
@@ -273,11 +282,32 @@ func (v *view) dress() {
 		for u, at := range v.changed {
 			s.Tint[u] = 1 - 0.7*screen.Since(at, time.Now(), 20*time.Second)
 		}
+		s.Badge = make([]string, n)
+		for u, d := range v.changeReach() {
+			s.Badge[u] = fmt.Sprintf("↑%d", d)
+		}
 		s.LinkCol = map[int]screen.RGB{}
 		for li := range v.newLinks {
 			s.LinkCol[li] = t.Role[Decode]
 		}
 	}
+}
+
+// changeReach is the units that use a changed unit, directly or through
+// others, with the fewest steps to one, and not changed themselves.
+func (v *view) changeReach() map[int]int {
+	out := map[int]int{}
+	for u := range v.changed {
+		for w, d := range v.reach(u, true) {
+			if _, changed := v.changed[w]; changed {
+				continue
+			}
+			if old, ok := out[w]; !ok || d < old {
+				out[w] = d
+			}
+		}
+	}
+	return out
 }
 
 // fan is how many units use a unit, and how many it uses.

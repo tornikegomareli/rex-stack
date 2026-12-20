@@ -45,7 +45,7 @@ func cacheFile(root string) string {
 
 // analyzerVersion changes whenever the analysis would read the same files
 // differently, so a reading from before is not used.
-const analyzerVersion = "anatomy 2"
+const analyzerVersion = "anatomy 4"
 
 // cacheKey sums up the state of the files the analysis reads.
 func cacheKey(root string, files []string) string {

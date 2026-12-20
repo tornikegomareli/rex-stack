@@ -88,7 +88,7 @@ func analyzeGo(g *Graph, files []string) {
 	for _, dir := range dirs {
 		cfg := &packages.Config{
 			Dir:  filepath.Join(g.Root, dir),
-			Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedModule,
+			Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedModule,
 			Env:  append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off"),
 		}
 		pkgs, err := packages.Load(cfg, "./...")
@@ -99,7 +99,16 @@ func analyzeGo(g *Graph, files []string) {
 		r := &goReader{g: g, objs: map[types.Object]string{}}
 		for _, p := range pkgs {
 			if len(p.Errors) > 0 {
-				g.Partial = append(g.Partial, p.PkgPath+": "+p.Errors[0].Msg)
+				// The package's folder, and the first line of its first error.
+				where := p.PkgPath
+				if len(p.GoFiles) > 0 {
+					where = r.rel(filepath.Dir(p.GoFiles[0]))
+				}
+				msg, _, _ := strings.Cut(p.Errors[0].Msg, "\n")
+				if p.Module != nil {
+					msg = strings.ReplaceAll(msg, p.Module.Path+"/", "")
+				}
+				g.Partial = append(g.Partial, where+": "+msg)
 			}
 			r.declare(p)
 		}

@@ -29,9 +29,10 @@ type Scene struct {
 	Badge   []string
 	LinkCol map[int]screen.RGB
 	LinkW   map[int]float64
-	Changed []bool // units with files changed since the baseline
-	Ghosts  [][]Pt // links that went away, drawn for a while
-	hot     int    // the most commits of any file
+	Changed []bool          // units with files changed since the baseline
+	Touched map[string]bool // files changed since the baseline, by node ID
+	Ghosts  [][]Pt          // links that went away, drawn for a while
+	hot     int             // the most commits of any file
 }
 
 func (s *Scene) px(k float64) float64 { return s.Unit * k }
@@ -312,17 +313,23 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 
 func (s *Scene) drawFiles(r *Raster, u *Unit, strip Box, fade float64) {
 	type f struct {
+		id           string
 		lines, churn int
 	}
 	var files []f
 	for _, m := range u.Members {
 		walk(s.G, m, func(n *Node) {
 			if n.Kind == File {
-				files = append(files, f{n.Lines, n.Churn})
+				files = append(files, f{n.ID, n.Lines, n.Churn})
 			}
 		})
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].lines > files[j].lines })
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].lines != files[j].lines {
+			return files[i].lines > files[j].lines
+		}
+		return files[i].id < files[j].id
+	})
 	total := 0
 	for _, x := range files {
 		total += max(1, x.lines)
@@ -332,9 +339,17 @@ func (s *Scene) drawFiles(r *Raster, u *Unit, strip Box, fade float64) {
 	for _, fl := range files {
 		w := strip.W * float64(max(1, fl.lines)) / float64(max(1, total))
 		if w-gap < 1 {
-			continue
+			w = gap + 1 // a file an agent touched still shows
+			if !s.Touched[fl.id] {
+				continue
+			}
 		}
 		col := screen.Along(s.T.Heat, float64(fl.churn)/float64(max(1, s.hot)))
+		if s.Touched[fl.id] {
+			// A file changed since the baseline: lit, as the agent works.
+			col = s.T.Role[Network]
+			r.Glow(Pt{x + (w-gap)/2, strip.Y + strip.H/2}, s.px(0.8)+w/3, col, 0.3*fade)
+		}
 		r.Rect(Box{x, strip.Y, w - gap, strip.H}, 1.5, col, fade)
 		x += w
 	}

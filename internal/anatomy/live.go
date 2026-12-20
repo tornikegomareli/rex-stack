@@ -1,8 +1,10 @@
 package anatomy
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -35,7 +37,7 @@ type watcher struct {
 	baseLinks map[[2]string]Ref // links at the baseline, by unit IDs
 	baseAt    time.Time
 	touched   map[string]bool // files changed since the baseline
-	agents    []string        // the agents working in the repository's panes
+	agents    []agent         // the agents in the repository's panes
 	agentsAt  time.Time
 }
 
@@ -80,7 +82,9 @@ func (v *view) poll(now time.Time) {
 		if first {
 			// Files the analysis left out, such as cgo files, are not new.
 			for _, f := range listFiles(v.root) {
-				w.mtimes[f] = time.Time{}
+				if info, err := os.Stat(filepath.Join(v.root, f)); err == nil {
+					w.mtimes[f] = info.ModTime()
+				}
 			}
 		}
 		for id, n := range v.g.Nodes {
@@ -115,9 +119,9 @@ func (v *view) poll(now time.Time) {
 			}
 		}
 	}
-	if now.Sub(w.agentsAt) > 5*time.Second && v.place.Session != "" {
+	if now.Sub(w.agentsAt) > 4*time.Second && v.mode == mLive {
 		w.agentsAt = now
-		go func() { w.agents = agentsIn(v.place.Session, v.root) }()
+		go func() { w.agents = agentsIn(v.root) }()
 	}
 	if !w.reading && !w.lastTouch.IsZero() && now.Sub(w.lastTouch) > 1200*time.Millisecond {
 		w.reading = true
@@ -169,6 +173,20 @@ func (v *view) reread(g *Graph) {
 	for u, at := range v.changed {
 		changedIDs[v.o.Units[u].ID] = at
 	}
+	// What the compiler could not read is news: an import cycle an agent
+	// made, or code that does not build. Links in such code can go missing
+	// from the reading until it builds again.
+	known := map[string]bool{}
+	for _, p := range v.g.Partial {
+		known[p] = true
+	}
+	broken := false
+	for _, p := range g.Partial {
+		if !known[p] {
+			v.addEvent(event{at: time.Now(), mark: "!", text: p})
+			broken = true
+		}
+	}
 	v.g = g
 	v.top = NewOverview(g)
 	v.o = v.top
@@ -184,7 +202,7 @@ func (v *view) reread(g *Graph) {
 		}
 	}
 	for k, at := range oldLinks {
-		if _, ok := newLinks[k]; !ok {
+		if _, ok := newLinks[k]; !ok && !broken {
 			v.addEvent(event{at: now, mark: "−", text: "link " + v.unitName(k[0]) + " → " + v.unitName(k[1]), ref: at})
 			v.ghosts = append(v.ghosts, ghost{from: k[0], to: k[1], at: now})
 		}
@@ -268,52 +286,93 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%dh", int(d.Hours()))
 }
 
-// agentsIn lists the coding agents running in the session's panes inside
-// root.
-func agentsIn(session, root string) []string {
-	var view struct {
-		Windows []struct {
-			Layers []struct {
-				Blocks []struct {
-					BlockID string `json:"block_id"`
-				} `json:"blocks"`
-			} `json:"layers"`
-		} `json:"windows"`
-	}
-	if rex.Call(session, "session.view", map[string]any{"session_id": session}, &view) != nil {
+// agentsLua reads, in one call, the terminal panes of every session with
+// their program, folder and what an agent reported to Rex about its state.
+const agentsLua = `
+local function list(t) return t and #t > 0 and t or nil end
+local out = {}
+for _, s in ipairs(rex.call("session.list", {}).sessions or {}) do
+  rex.call("session.attach", { session_id = s.session_id })
+  local view = rex.call("session.view", { session_id = s.session_id })
+  for _, w in ipairs(view and view.windows or {}) do
+    for _, l in ipairs(w.layers or {}) do
+      for _, b in ipairs(l.blocks or {}) do
+        if b.flavor == "com.superlogical.terminal.shell" then
+          local function call(m) return rex.call("block.method", { session_id = s.session_id, block_id = b.block_id, method = m }) end
+          local p = call("process")
+          local st = call("program_status")
+          if p and p.foreground then
+            out[#out + 1] = { session = s.label or "", argv0 = p.foreground.argv0 or "", name = p.foreground.name or "",
+              cwd = p.foreground.cwd or "", status = list(st and st.records) }
+          end
+        end
+      end
+    end
+  end
+end
+return { panes = list(out) }
+`
+
+// agent is a coding agent working in the repository, and what it last told
+// Rex: working, idle, or waiting for the person.
+type agent struct {
+	name, state, session string
+}
+
+// agentsIn lists the agents whose panes are inside root, in any session.
+func agentsIn(root string) []agent {
+	bin, err := rex.Bin()
+	if err != nil {
 		return nil
 	}
-	var out []string
-	for _, w := range view.Windows {
-		for _, l := range w.Layers {
-			for _, b := range l.Blocks {
-				var proc struct {
-					Foreground struct {
-						Name  string `json:"name"`
-						Argv0 string `json:"argv0"`
-						Cwd   string `json:"cwd"`
-					} `json:"foreground"`
-				}
-				if rex.Call(session, rex.Terminal+".process", map[string]any{"block_id": b.BlockID}, &proc) != nil {
-					continue
-				}
-				f := proc.Foreground
-				if f.Cwd == "" || !strings.HasPrefix(f.Cwd+"/", root+"/") {
-					continue
-				}
-				switch filepath.Base(f.Argv0) {
-				case "claude":
-					out = append(out, "Claude Code")
-				case "codex":
-					out = append(out, "Codex")
-				case "pi":
-					out = append(out, "pi")
-				}
+	out, err := exec.Command(bin, "do", "-e", agentsLua).Output()
+	if err != nil {
+		return nil
+	}
+	var res struct {
+		Panes []struct {
+			Session, Argv0, Name, Cwd string
+			Status                    []struct {
+				App       string `json:"effective_app"`
+				State     string `json:"state"`
+				UpdatedAt string `json:"updated_at"`
+			}
+		} `json:"panes"`
+	}
+	if json.Unmarshal(out, &res) != nil {
+		return nil
+	}
+	var agents []agent
+	for _, p := range res.Panes {
+		if p.Cwd == "" || !strings.HasPrefix(p.Cwd+"/", root+"/") {
+			continue
+		}
+		a := agent{session: p.Session}
+		sort.SliceStable(p.Status, func(i, j int) bool { return p.Status[i].UpdatedAt > p.Status[j].UpdatedAt })
+		for _, st := range p.Status {
+			if st.App != "" {
+				a.name, a.state = st.App, st.State
+				break
 			}
 		}
+		if a.name == "" {
+			switch filepath.Base(p.Argv0) {
+			case "claude", "codex", "pi":
+				a.name = filepath.Base(p.Argv0)
+			default:
+				continue
+			}
+		}
+		switch a.name {
+		case "claude", "claude-code":
+			a.name = "Claude Code"
+		case "codex":
+			a.name = "Codex"
+		}
+		agents = append(agents, a)
 	}
-	sort.Strings(out)
-	return out
+	sort.Slice(agents, func(i, j int) bool { return agents[i].name+agents[i].session < agents[j].name+agents[j].session })
+	return agents
 }
 
 // drawLive writes who is working, what changed since the baseline, and the
@@ -325,14 +384,27 @@ func (v *view) drawLive(c *screen.Canvas, r screen.Rect) {
 	x := r.X
 	c.Set(x, y, '●', screen.Fg(t.Role[Decode]))
 	x += 2
-	who := "watching " + filepath.Base(v.root)
-	if len(w.agents) > 0 {
-		who += "  ·  " + strings.Join(w.agents, ", ") + " in this session"
+	x += c.Text(x, y, "watching "+filepath.Base(v.root), screen.Fg(p.Fg), r.W-2)
+	for _, a := range w.agents {
+		col := p.Dim
+		switch a.state {
+		case "working":
+			col = t.Role[Decode]
+		case "blocked", "waiting":
+			col = t.Role[Entry]
+		}
+		s := "  ·  " + a.name
+		if a.state != "" {
+			s += " " + a.state
+		}
+		if x+len(s) >= r.X+r.W {
+			break
+		}
+		x += c.Text(x, y, s, screen.Fg(col))
 	}
-	if w.reading {
-		who += "  ·  reading"
+	if w.reading && x+12 < r.X+r.W {
+		c.Text(x, y, "  ·  reading", screen.Fg(p.Faint))
 	}
-	c.Text(x, y, who, screen.Fg(p.Fg), r.W-2)
 	y++
 	added, removed := 0, 0
 	base := w.baseLinks
@@ -362,6 +434,16 @@ func (v *view) drawLive(c *screen.Canvas, r screen.Rect) {
 	if len(v.events) == 0 {
 		c.Text(r.X, y+1, "No changes yet. Ask an agent for one, and watch its modules light up here.", screen.Fg(p.Faint), r.W)
 		return
+	}
+	if reach := v.changeReach(); len(reach) > 0 {
+		var names []string
+		for u := range reach {
+			names = append(names, v.o.Units[u].Name)
+		}
+		sort.Strings(names)
+		x := c.Text(r.X, y, "could reach ", screen.Fg(t.Role[Entry]))
+		c.Text(r.X+x, y, strings.Join(names, ", "), screen.Fg(p.Dim), r.W-x)
+		y++
 	}
 	for _, e := range v.events {
 		if y >= r.Y+r.H {
