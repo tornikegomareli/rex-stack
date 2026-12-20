@@ -361,7 +361,7 @@ func moduleName(g *Graph, dir string) string {
 	if dir == "." {
 		return filepath.Base(g.Root)
 	}
-	return filepath.Base(dir)
+	return folderName(dir)
 }
 
 func readLines(path string) ([]string, error) {

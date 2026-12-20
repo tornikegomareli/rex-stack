@@ -174,13 +174,11 @@ func (r *replay) read(s *Snapshot) error {
 			goMods[specs[0]] = filepath.Dir(path)
 		}
 	}
-	var manifests []string
+	var listed []string
 	for f := range has {
-		if b := filepath.Base(f); b == "Cargo.toml" || b == "package.json" {
-			manifests = append(manifests, f)
-		}
+		listed = append(listed, f)
 	}
-	pkgs := workspace(r.root, manifests, has)
+	pkgs := workspace(r.root, listed, has)
 	for path, specs := range r.specs {
 		from := "m:" + filepath.Dir(path)
 		if filepath.Ext(path) == ".go" {

@@ -100,7 +100,7 @@ func NewOverview(g *Graph) *Overview {
 			m := members[0]
 			u.ID, u.Name, u.Doc = m.ID, m.Name, m.Doc
 		} else {
-			u.Name = filepath.Base(k)
+			u.Name = folderName(k)
 			if k == "." {
 				u.Name = filepath.Base(g.Root)
 			}
@@ -153,6 +153,22 @@ func (u *Unit) roleList() []Role {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return u.RoleN[out[i]] > u.RoleN[out[j]] })
 	return out
+}
+
+// generic lists folder names that say where code is kept, not what it is.
+var generic = map[string]bool{"sources": true, "source": true, "src": true, "lib": true, "libs": true,
+	"classes": true, "main": true, "java": true, "kotlin": true, "swift": true, "code": true}
+
+// folderName names a folder by its last part that is not generic:
+// Packages/Features/Sources is Features.
+func folderName(path string) string {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if !generic[strings.ToLower(parts[i])] {
+			return parts[i]
+		}
+	}
+	return parts[len(parts)-1]
 }
 
 // UnitOf is the unit that holds a node, or -1.
