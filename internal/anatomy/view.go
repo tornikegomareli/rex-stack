@@ -46,6 +46,7 @@ type view struct {
 	pxW, pxH   int
 	cw, ch     float64
 	unit       float64     // the drawing's unit in pixels
+	zoom       int         // steps of + and - from the scale that fits
 	area       screen.Rect // the cells the picture shows in
 	lay        *Layout
 	scene      *Scene
@@ -323,6 +324,11 @@ func (v *view) relayout() {
 		v.unit = math.Max(15, math.Min(v.cw, 18))
 		v.lay = NewLayout(v.o, float64(w), float64(h), v.unit)
 	}
+	// + and - scale the drawing from there; a larger one scrolls.
+	if v.zoom != 0 {
+		v.unit = math.Max(10, math.Round(v.unit*math.Pow(1.2, float64(v.zoom))))
+		v.lay = NewLayout(v.o, float64(w), float64(h), v.unit)
+	}
 	wh := max(h, int(v.lay.H))
 	v.world = NewRaster(w, wh)
 	v.frame = NewRaster(w, h)
@@ -476,6 +482,15 @@ func (v *view) key(k string) bool {
 		v.enter()
 	case "o":
 		v.openUnit()
+	case "+", "=":
+		v.zoom = min(v.zoom+1, 6)
+		v.relayout()
+	case "-":
+		v.zoom = max(v.zoom-1, -4)
+		v.relayout()
+	case "0":
+		v.zoom = 0
+		v.relayout()
 	}
 	return false
 }
@@ -1018,7 +1033,7 @@ func (v *view) drawText(c *screen.Canvas, now time.Time) {
 		return
 	}
 	x = 1
-	keys := [][2]string{{"←→↑↓", "move"}, {"enter", "go in"}, {"o", "source"}, {"/", "find"}, {"tab", "mode"}, {"esc", "back"}}
+	keys := [][2]string{{"←→↑↓", "move"}, {"enter", "go in"}, {"o", "source"}, {"/", "find"}, {"- +", "size"}, {"tab", "mode"}, {"esc", "back"}}
 	if v.searching {
 		keys = [][2]string{{"↑↓", "pick"}, {"enter", "go"}, {"esc", "cancel"}}
 	}

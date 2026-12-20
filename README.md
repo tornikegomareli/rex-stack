@@ -183,6 +183,7 @@ The picture is pixels, drawn with the kitty graphics protocol, which Rex support
 | Open the source in `$EDITOR`, over the pane | `o` |
 | Find a module, file, type or function | `/` |
 | Change the mode | `tab`, or `1` to `9` |
+| Make the drawing larger or smaller; as it opened | `+` `-`; `0` |
 
 Each mode answers one question on the same picture, so modules keep their places:
 
