@@ -10,6 +10,7 @@ import (
 // repo writes files into a new folder and returns it.
 func repo(t *testing.T, files map[string]string) string {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	for name, body := range files {
 		p := filepath.Join(dir, name)
@@ -336,5 +337,32 @@ func TestNarrowStrataWrap(t *testing.T) {
 	}
 	if len(rows) < 2 {
 		t.Errorf("the stratum did not wrap: rows %v", rows)
+	}
+}
+
+func TestCacheGivesTheSameGraph(t *testing.T) {
+	dir := repo(t, map[string]string{
+		"src/a.ts": "import { b } from './b'\nexport function a() { b() }\n",
+		"src/b.ts": "export function b() { return fetch('/x') }\n",
+	})
+	first, err := Analyze(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cacheFile(first.Root)); err != nil {
+		t.Fatalf("no cache: %v", err)
+	}
+	second, _ := Analyze(dir)
+	if len(second.Nodes) != len(first.Nodes) || len(second.Edges) != len(first.Edges) {
+		t.Fatalf("nodes %d/%d edges %d/%d", len(second.Nodes), len(first.Nodes), len(second.Edges), len(first.Edges))
+	}
+	if edge(second, "f:src/a.ts", "f:src/b.ts", Imports) == nil {
+		t.Error("the import is lost")
+	}
+	// A change to a file makes a new reading.
+	os.WriteFile(filepath.Join(dir, "src/b.ts"), []byte("export function b() {}\n"), 0o644)
+	third, _ := Analyze(dir)
+	if _, ok := third.Nodes["fn:src/b.ts:b"].Roles[Network]; ok {
+		t.Error("the cache hid a change")
 	}
 }

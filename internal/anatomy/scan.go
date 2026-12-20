@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,11 +16,16 @@ func Analyze(root string) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := NewGraph(root)
 	files := listFiles(root)
+	key := cacheKey(root, files)
+	if g := loadCache(root, key); g != nil {
+		return g, nil
+	}
+	g := NewGraph(root)
 	analyzeGo(g, files)
 	analyzeSource(g, files)
 	history(g)
+	saveCache(g, key)
 	return g, nil
 }
 
@@ -107,10 +111,4 @@ func history(g *Graph) {
 		}
 	}
 	flush()
-}
-
-// exists says whether a path exists.
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
