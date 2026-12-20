@@ -279,7 +279,7 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 	// The folder, when it says more than the name.
 	small := s.px(0.64)
 	y += small * 1.65
-	if u.Path != u.Name && !strings.HasSuffix(u.Path, "/"+u.Name) && b.H > s.px(3.6) {
+	if u.Path != u.Name && !strings.HasSuffix(u.Path, "/"+u.Name) && b.H > s.px(4.6) {
 		path := s.F.Fit(Mono, small, u.Path, textW)
 		r.Text(s.F, Mono, small, b.X+pad, y, path, t.Faint, fade, 0)
 		y += small * 1.5

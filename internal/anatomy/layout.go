@@ -342,7 +342,11 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 		// Units with no links: a row at the foot, under a label.
 		y = l.H + unit*1.5
 		x := unit * margin
-		l.Bands = append(l.Bands, Band{Box{0, y, w, unit * boxH}, "NOT LINKED"})
+		label := "NOT LINKED"
+		if ranks == 0 {
+			label = "MODULES"
+		}
+		l.Bands = append(l.Bands, Band{Box{0, y, w, unit * boxH}, label})
 		for _, ui := range l.Alone {
 			bw := math.Min(width(o.Units[ui]), unit*14)
 			if x+bw > w-unit*margin {

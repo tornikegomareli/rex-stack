@@ -265,6 +265,12 @@ func (v *view) load(g *Graph) {
 	v.flowUntil = v.born.Add(9 * time.Second)
 	v.relayout()
 	v.rebase()
+	// A repository of one module opens inside it, on its files.
+	if len(v.o.Units) == 1 && len(v.o.Units[0].Members) == 1 {
+		if n := g.Nodes[v.o.Units[0].Members[0]]; n != nil && len(n.Children) > 1 {
+			v.enter()
+		}
+	}
 }
 
 // relayout lays the overview out for the size of the pane.
