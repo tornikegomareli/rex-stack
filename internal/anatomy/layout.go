@@ -42,7 +42,7 @@ const (
 	minWrapW = 6.0 // the narrowest a box gets before its stratum wraps
 	rowGap   = 0.8
 	maxBoxW  = 30.0
-	boxH     = 4.6
+	boxH     = 4.0
 	viaW     = 1.2
 	boxGap   = 1.0
 	trackGap = 0.42

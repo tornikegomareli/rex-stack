@@ -48,7 +48,7 @@ func (s *Scene) DrawBase(r *Raster) {
 	}
 	r.Clear(t.Bg)
 	s.drawGrid(r)
-	s.drawBands(r)
+	s.drawRules(r)
 	for li := range s.O.Links {
 		s.drawLink(r, li)
 	}
@@ -62,6 +62,7 @@ func (s *Scene) DrawBase(r *Raster) {
 	for ui := range s.O.Units {
 		s.drawUnit(r, ui)
 	}
+	s.drawLabels(r)
 	for ui, p := range s.L.Trunk {
 		if p != (Pt{}) && s.hasLinks(ui) && (s.Appear == nil || s.Appear[ui] >= 1) {
 			r.Dot(p, s.px(0.2), s.T.Edge, 1)
@@ -81,13 +82,24 @@ func (s *Scene) drawGrid(r *Raster) {
 	}
 }
 
-func (s *Scene) drawBands(r *Raster) {
-	t := s.T
+// drawRules draws a faint line over each stratum, under the links.
+func (s *Scene) drawRules(r *Raster) {
 	for _, b := range s.L.Bands {
-		y := b.Y - s.px(0.6)
-		x := s.px(margin)
-		w := r.Text(s.F, SansMedium, s.px(0.54), x, y, b.Label, t.Faint, 1, s.px(0.14))
-		r.Line([]Pt{{x + w + s.px(0.7), y - s.px(0.2)}, {s.L.W - s.px(margin), y - s.px(0.2)}}, 1, t.Line, 0.6)
+		y := b.Y - s.px(0.8)
+		r.Line([]Pt{{s.px(margin), y}, {s.L.W - s.px(margin), y}}, 1, s.T.Line, 0.5)
+	}
+}
+
+// drawLabels names each stratum at the left of its rule, on a patch of
+// background, so links that pass there run behind the name.
+func (s *Scene) drawLabels(r *Raster) {
+	t := s.T
+	size, track := s.px(0.52), s.px(0.14)
+	for _, b := range s.L.Bands {
+		y := b.Y - s.px(0.8)
+		w := s.F.Measure(SansMedium, size, b.Label, track)
+		r.Rect(Box{s.px(margin) - s.px(0.3), y - size*0.75, w + s.px(0.6), size * 1.4}, s.px(0.2), t.Bg, 1)
+		r.Text(s.F, SansMedium, size, s.px(margin), y+size*0.35, b.Label, t.Faint, 1, track)
 	}
 }
 
@@ -197,6 +209,12 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 		b.Y += (1 - ap) * s.px(0.8)
 	}
 	rad := s.px(0.35)
+	if ui == s.Focus {
+		// The focused box glows a little, in the color of the keys.
+		for _, k := range []float64{1.2, 0.7} {
+			r.Rect(Box{b.X - s.px(k*0.3), b.Y - s.px(k*0.3), b.W + s.px(k*0.6), b.H + s.px(k*0.6)}, rad+s.px(k*0.3), t.Role[Entry], 0.06*fade)
+		}
+	}
 	// A soft shadow under the box lifts it off the plane.
 	r.Rect(Box{b.X + 2, b.Y + s.px(0.25), b.W, b.H}, rad, screen.RGB{}, 0.35*fade)
 	card := t.Card
@@ -215,7 +233,7 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 		border, ba = t.Cycle, 0.9
 	}
 	if ui == s.Focus {
-		border, ba = t.Fg, 0.9
+		border, ba = t.Role[Entry].Mix(t.Fg, 0.35), 1
 	}
 	r.Frame(b, rad, max(1, s.px(0.06)), border, ba*fade)
 	// The role of the box, as a stripe of color along its top.
@@ -254,7 +272,7 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 	// The folder, when it says more than the name.
 	small := s.px(0.64)
 	y += small * 1.65
-	if u.Path != u.Name && b.H > s.px(3.6) {
+	if u.Path != u.Name && !strings.HasSuffix(u.Path, "/"+u.Name) && b.H > s.px(3.6) {
 		path := s.F.Fit(Mono, small, u.Path, textW)
 		r.Text(s.F, Mono, small, b.X+pad, y, path, t.Faint, fade, 0)
 		y += small * 1.5
