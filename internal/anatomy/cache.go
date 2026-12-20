@@ -43,9 +43,14 @@ func cacheFile(root string) string {
 	return filepath.Join(base, "rex-stack", "anatomy", hex.EncodeToString(sum[:8])+".gob.gz")
 }
 
+// analyzerVersion changes whenever the analysis would read the same files
+// differently, so a reading from before is not used.
+const analyzerVersion = "anatomy 2"
+
 // cacheKey sums up the state of the files the analysis reads.
 func cacheKey(root string, files []string) string {
 	h := sha1.New()
+	h.Write([]byte(analyzerVersion))
 	if head, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output(); err == nil {
 		h.Write(head)
 	}

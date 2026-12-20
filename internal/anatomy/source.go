@@ -214,7 +214,7 @@ func analyzeSource(g *Graph, files []string) {
 	}
 	// Names declared once in the repository, which a mention can be matched
 	// to. A name declared twice could be either, so it is left out.
-	typeNames, funcNames := map[string]string{}, map[string]string{}
+	typeNames, funcNames, methodNames := map[string]string{}, map[string]string{}, map[string]string{}
 	count := map[string]int{}
 	for _, p := range all {
 		for _, d := range p.decls {
@@ -228,10 +228,15 @@ func analyzeSource(g *Graph, files []string) {
 				key = "type " + key
 			}
 			count[key]++
-			if d.isType {
+			switch {
+			case d.isType:
 				typeNames[p.lang.name+" "+name] = d.node.ID
-			} else {
+			case strings.Contains(d.node.Name, "."):
+				methodNames[p.lang.name+" "+name] = d.node.ID
+				count["method "+key]++
+			default:
 				funcNames[p.lang.name+" "+name] = d.node.ID
+				count["func "+key]++
 			}
 		}
 	}
@@ -280,7 +285,16 @@ func analyzeSource(g *Graph, files []string) {
 					g.Link(from, id, Uses, Matched, at)
 				}
 				if loc[1] < len(s) && s[loc[1]] == '(' && !commonName[name] {
-					if id := funcNames[p.lang.name+" "+name]; id != "" && count[p.lang.name+" "+name] == 1 && id != from {
+					// x.name( calls a method; name( alone calls a function, or
+					// in Swift and Kotlin a method of the same type.
+					key := p.lang.name + " " + name
+					id, n := methodNames[key], count["method "+key]
+					if loc[0] == 0 || s[loc[0]-1] != '.' {
+						if fid := funcNames[key]; fid != "" {
+							id, n = fid, count["func "+key]+n
+						}
+					}
+					if id != "" && n == 1 && id != from {
 						g.Link(from, id, Calls, Matched, at)
 					}
 				}
@@ -297,6 +311,16 @@ var keyword = map[string]bool{"func": true, "var": true, "let": true, "case": tr
 
 // commonName lists function names too common to match by name alone.
 var commonName = map[string]bool{
+	// Standard library names in Rust, Swift, TypeScript and Python, which a
+	// function of the same name in the repository must not take.
+	"push": true, "pop": true, "iter": true, "collect": true, "now": true, "new": true, "args": true,
+	"spawn": true, "unwrap": true, "clone": true, "into": true, "from": true, "to_string": true,
+	"insert": true, "contains": true, "join": true, "split": true, "trim": true, "send": true,
+	"next": true, "find": true, "first": true, "last": true, "sort": true, "keys": true, "values": true,
+	"then": true, "catch": true, "resolve": true, "reject": true, "emit": true, "on": true, "off": true,
+	"lock": true, "wait": true, "sleep": true, "error": true, "warn": true, "info": true, "debug": true,
+	"log": true, "flush": true, "count": true, "min": true, "max": true, "abs": true, "default": true,
+	"with": true, "is_empty": true, "isEmpty": true, "append_contents": true, "description": true,
 	"init": true, "main": true, "get": true, "set": true, "run": true, "update": true, "render": true,
 	"load": true, "save": true, "start": true, "stop": true, "close": true, "open": true, "read": true,
 	"write": true, "parse": true, "handle": true, "test": true, "setUp": true, "tearDown": true,
@@ -567,7 +591,7 @@ func docAbove(raw []string, i int, l *lang) string {
 		if strings.HasPrefix(s, "@") {
 			continue
 		}
-		s = strings.TrimLeft(s, "/*# ")
+		s = strings.TrimLeft(s, "/*#! ")
 		if !strings.HasPrefix(strings.TrimSpace(raw[j]), l.comment) && !strings.HasPrefix(strings.TrimSpace(raw[j]), "*") && !strings.HasPrefix(strings.TrimSpace(raw[j]), "/**") {
 			break
 		}
@@ -589,7 +613,7 @@ func headerDoc(raw []string, l *lang) string {
 		if !strings.HasPrefix(s, l.comment) || strings.HasPrefix(s, "#!") || strings.HasPrefix(s, "// swift-tools") {
 			break
 		}
-		parts = append(parts, strings.TrimLeft(s, "/# "))
+		parts = append(parts, strings.TrimLeft(s, "/#!* "))
 	}
 	return firstSentence(strings.Join(parts, " "))
 }
