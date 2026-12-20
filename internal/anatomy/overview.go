@@ -1,6 +1,7 @@
 package anatomy
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -130,15 +131,92 @@ func NewOverview(g *Graph) *Overview {
 			u.Name = u.Path
 		}
 	}
+	o.linkUnits(g)
+	o.rank()
+	return o
+}
+
+// roleList lists the roles of a unit but entry, the role most of its parts
+// have first.
+func (u *Unit) roleList() []Role {
+	var out []Role
+	for _, r := range roleOrder {
+		if r != Entry && u.RoleN[r] > 0 {
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return u.RoleN[out[i]] > u.RoleN[out[j]] })
+	return out
+}
+
+// UnitOf is the unit that holds a node, or -1.
+func (o *Overview) UnitOf(g *Graph, id string) int {
+	for n := g.Nodes[id]; n != nil; n = g.Nodes[n.Parent] {
+		if i, ok := o.index[n.ID]; ok {
+			return i
+		}
+		if n.Parent == "" {
+			break
+		}
+	}
+	return -1
+}
+
+// Inside is the overview of what one node holds: the files of a module, or
+// the types and functions of a file, with the links between them.
+func Inside(g *Graph, parent string) *Overview {
+	p := g.Nodes[parent]
+	if p == nil {
+		return &Overview{index: map[string]int{}}
+	}
+	return Group(g, p.Children)
+}
+
+// Group is the overview of the nodes ids, such as the modules of one folder.
+func Group(g *Graph, ids []string) *Overview {
+	o := &Overview{index: map[string]int{}}
+	kids := append([]string(nil), ids...)
+	sort.Strings(kids)
+	for _, id := range kids {
+		n := g.Nodes[id]
+		u := &Unit{ID: n.ID, Name: n.Name, Path: n.Path, Doc: n.Doc, Members: []string{n.ID}, Roles: map[Role]Ref{}, RoleN: map[Role]int{}}
+		if n.Kind != File {
+			u.Path = fmt.Sprintf("%s:%d", n.Path, n.Line)
+		}
+		walk(g, n.ID, func(m *Node) {
+			switch m.Kind {
+			case File:
+				u.Lines += m.Lines
+				u.Files++
+				u.Churn += m.Churn
+			case Func:
+				u.Complex += m.Complexity
+			}
+			for r, at := range m.Roles {
+				if _, ok := u.Roles[r]; !ok {
+					u.Roles[r] = at
+				}
+				u.RoleN[r]++
+			}
+		})
+		if n.Kind != File {
+			// A type's lines include its methods'.
+			u.Lines = g.Total(n.ID, func(m *Node) int { return m.Lines })
+		}
+		o.index[n.ID] = len(o.Units)
+		o.Units = append(o.Units, u)
+	}
+	o.linkUnits(g)
+	o.rank()
+	return o
+}
+
+// linkUnits adds up the edges of the graph between the units.
+func (o *Overview) linkUnits(g *Graph) {
 	links := map[[2]int]*Link{}
 	for _, e := range g.Edges {
-		am, bm := g.ModuleOf(e.From), g.ModuleOf(e.To)
-		if am == nil || bm == nil {
-			continue
-		}
-		a, okA := o.index[am.ID]
-		b, okB := o.index[bm.ID]
-		if !okA || !okB || a == b {
+		a, b := o.UnitOf(g, e.From), o.UnitOf(g, e.To)
+		if a < 0 || b < 0 || a == b {
 			continue
 		}
 		l := links[[2]int{a, b}]
@@ -171,33 +249,6 @@ func NewOverview(g *Graph) *Overview {
 		}
 		return o.Links[i].To < o.Links[j].To
 	})
-	o.rank()
-	return o
-}
-
-// roleList lists the roles of a unit but entry, the role most of its parts
-// have first.
-func (u *Unit) roleList() []Role {
-	var out []Role
-	for _, r := range roleOrder {
-		if r != Entry && u.RoleN[r] > 0 {
-			out = append(out, r)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return u.RoleN[out[i]] > u.RoleN[out[j]] })
-	return out
-}
-
-// UnitOf is the unit that holds a node, or -1.
-func (o *Overview) UnitOf(g *Graph, id string) int {
-	m := g.ModuleOf(id)
-	if m == nil {
-		return -1
-	}
-	if i, ok := o.index[m.ID]; ok {
-		return i
-	}
-	return -1
 }
 
 func walk(g *Graph, id string, fn func(*Node)) {

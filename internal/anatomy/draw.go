@@ -20,7 +20,19 @@ type Scene struct {
 	Lit   map[int]float64 // units to light up, and how much
 	LitE  map[int]float64 // links to light up
 	Dim   float64         // how much the units that are not lit step back
-	hot   int             // the most commits of any file
+	// Appear and Grow are how far each unit and link has come in, while the
+	// overview builds itself; nil when all are in.
+	Appear, Grow []float64
+	// A mode can tint boxes by a measure, write a number on each, and color
+	// or widen links.
+	Tint    []float64
+	TintCol screen.RGB
+	Badge   []string
+	LinkCol map[int]screen.RGB
+	LinkW   map[int]float64
+	Changed []bool // units with files changed since the baseline
+	Ghosts  [][]Pt // links that went away, drawn for a while
+	hot     int    // the most commits of any file
 }
 
 func (s *Scene) px(k float64) float64 { return s.Unit * k }
@@ -40,11 +52,18 @@ func (s *Scene) DrawBase(r *Raster) {
 	for li := range s.O.Links {
 		s.drawLink(r, li)
 	}
+	for _, g := range s.Ghosts {
+		total := Length(g)
+		dash := s.px(0.35)
+		for d := 0.0; d < total; d += dash * 2 {
+			r.Line(Part(g, d/total, min(1, (d+dash)/total)), max(1.5, s.px(0.1)), t.Role[Process], 0.8)
+		}
+	}
 	for ui := range s.O.Units {
 		s.drawUnit(r, ui)
 	}
 	for ui, p := range s.L.Trunk {
-		if p != (Pt{}) && s.hasLinks(ui) {
+		if p != (Pt{}) && s.hasLinks(ui) && (s.Appear == nil || s.Appear[ui] >= 1) {
 			r.Dot(p, s.px(0.2), s.T.Edge, 1)
 			r.Dot(p, s.px(0.09), s.T.Bg, 1)
 		}
@@ -101,17 +120,31 @@ func (s *Scene) drawLink(r *Raster, li int) {
 	if len(path) < 2 {
 		return
 	}
+	grown := 1.0
+	if s.Grow != nil {
+		grown = s.Grow[li]
+		if grown <= 0 {
+			return
+		}
+		path = Part(path, 0, screen.EaseOut(grown))
+	}
 	// Links are drawn in solid colors, so the links of one box, which share
 	// a trunk and buses, do not darken where they overlap.
 	col := t.Edge.Mix(t.Bg, 0.35)
 	if s.O.Units[lk.From].Cycle > 0 && s.O.Units[lk.From].Cycle == s.O.Units[lk.To].Cycle {
 		col = t.Cycle
 	}
+	if c, ok := s.LinkCol[li]; ok {
+		col = c
+	}
 	if s.LitE != nil {
 		v := s.LitE[li]
 		col = col.Mix(t.Bg, s.Dim*(1-v)*0.7).Mix(t.Fg.Mix(col, 0.3), v)
 	}
 	w := max(1.5, s.px(0.1))
+	if lw, ok := s.LinkW[li]; ok {
+		w = max(1.5, s.px(lw))
+	}
 	if lk.Proof == Matched {
 		// A link known by name only is dashed.
 		total := Length(path)
@@ -124,6 +157,9 @@ func (s *Scene) drawLink(r *Raster, li int) {
 	}
 	// A pad where the link meets the box it depends on, as on a circuit
 	// board.
+	if grown < 1 || len(path) == 0 {
+		return
+	}
 	end := path[len(path)-1]
 	r.Dot(end, s.px(0.2), t.Bg, 1)
 	r.Dot(end, s.px(0.2), col, 0.9)
@@ -152,6 +188,14 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 	if s.Lit != nil {
 		fade = 1 - s.Dim*(1-v)
 	}
+	if s.Appear != nil {
+		ap := screen.EaseOut(s.Appear[ui])
+		if ap <= 0 {
+			return
+		}
+		fade *= ap
+		b.Y += (1 - ap) * s.px(0.8)
+	}
 	rad := s.px(0.35)
 	// A soft shadow under the box lifts it off the plane.
 	r.Rect(Box{b.X + 2, b.Y + s.px(0.25), b.W, b.H}, rad, screen.RGB{}, 0.35*fade)
@@ -162,6 +206,9 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 	r.Rect(b, rad, t.Bg, 1)
 	r.Rect(b, rad, card, fade)
 	r.Shade(Box{b.X, b.Y, b.W, b.H * 0.5}, t.Fg, 0.025*fade, 0)
+	if s.Tint != nil && s.Tint[ui] > 0 {
+		r.Rect(b, rad, s.TintCol, (0.05+0.4*s.Tint[ui])*fade)
+	}
 	border := t.Line
 	ba := 0.9
 	if u.Cycle > 0 {
@@ -176,16 +223,34 @@ func (s *Scene) drawUnit(r *Raster, ui int) {
 	if has {
 		r.Rect(Box{b.X + rad, b.Y, b.W - 2*rad, max(2, s.px(0.1))}, 1, t.Role[role], fade)
 	}
+	if s.Changed != nil && s.Changed[ui] {
+		// Its files changed since the baseline: a mark at the corner.
+		c := Pt{b.X + b.W - s.px(0.2), b.Y + s.px(0.2)}
+		r.Glow(c, s.px(0.9), t.Role[Network], 0.35*fade)
+		r.Dot(c, s.px(0.22), t.Role[Network], fade)
+	}
 	pad := s.px(0.55)
 	textW := b.W - pad*2
 	nameSize := s.px(0.92)
 	y := b.Y + pad + nameSize*0.8
-	name := s.F.Fit(MonoBold, nameSize, u.Name, textW-s.px(3.5))
-	r.Text(s.F, MonoBold, nameSize, b.X+pad, y, name, t.Fg, fade, 0)
-	// Its size, at the right.
-	sz := short(u.Lines)
+	// Its size at the right, or the number the mode measures, when the name
+	// leaves room for it.
+	sz, szc := short(u.Lines), t.Dim
+	if s.Badge != nil && s.Badge[ui] != "" {
+		sz, szc = s.Badge[ui], s.TintCol.Mix(t.Fg, 0.3)
+	}
 	sw := s.F.Measure(Mono, s.px(0.66), sz, 0)
-	r.Text(s.F, Mono, s.px(0.66), b.X+b.W-pad-sw, y, sz, t.Dim, fade, 0)
+	if s.F.Measure(MonoBold, nameSize, u.Name, 0) > textW-sw-s.px(0.8) {
+		if b.W < s.px(8) {
+			nameSize = s.px(0.78) // a narrow box: a smaller name before an ellipsis
+		}
+		sz = ""
+	}
+	name := s.F.Fit(MonoBold, nameSize, u.Name, textW)
+	r.Text(s.F, MonoBold, nameSize, b.X+pad, y, name, t.Fg, fade, 0)
+	if sz != "" {
+		r.Text(s.F, Mono, s.px(0.66), b.X+b.W-pad-sw, y, sz, szc, fade, 0)
+	}
 	// The folder, when it says more than the name.
 	small := s.px(0.64)
 	y += small * 1.65

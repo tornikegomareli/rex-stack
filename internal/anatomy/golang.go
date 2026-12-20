@@ -298,9 +298,16 @@ func (r *goReader) moduleOf(p *packages.Package) string {
 // walk finds the calls and type references inside one declaration.
 func (r *goReader) walk(p *packages.Package, from string, body ast.Node) {
 	caller := r.g.Nodes[from]
+	callees := map[*ast.Ident]bool{} // names in call position, counted as calls
 	ast.Inspect(body, func(x ast.Node) bool {
 		switch x := x.(type) {
 		case *ast.CallExpr:
+			switch f := ast.Unparen(x.Fun).(type) {
+			case *ast.Ident:
+				callees[f] = true
+			case *ast.SelectorExpr:
+				callees[f.Sel] = true
+			}
 			fn := calledFunc(p.TypesInfo, x.Fun)
 			if fn == nil {
 				return true
@@ -329,8 +336,14 @@ func (r *goReader) walk(p *packages.Package, from string, body ast.Node) {
 				}
 			}
 		case *ast.Ident:
-			if tn, ok := p.TypesInfo.Uses[x].(*types.TypeName); ok {
-				if id := r.objs[tn]; id != "" {
+			switch obj := p.TypesInfo.Uses[x].(type) {
+			case *types.TypeName:
+				if id := r.objs[obj]; id != "" {
+					r.g.Link(from, id, Uses, Resolved, r.ref(x.Pos()))
+				}
+			case *types.Func:
+				// A function used as a value, such as a callback.
+				if id := r.objs[obj.Origin()]; id != "" && !callees[x] {
 					r.g.Link(from, id, Uses, Resolved, r.ref(x.Pos()))
 				}
 			}

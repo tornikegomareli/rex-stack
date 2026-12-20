@@ -23,10 +23,13 @@ func anatomyCmd(args []string) error {
 		dump(g, time.Since(start))
 		return nil
 	}
+	if len(args) == 1 && args[0] != "dump" && args[0] != "render" {
+		return anatomy.Show(args[0])
+	}
 	if len(args) >= 3 && args[0] == "render" {
 		return render(args[1], args[2], args[3:])
 	}
-	return errors.New("usage: rexstack anatomy dump DIR | render DIR OUT.png [COLSxROWS]")
+	return errors.New("usage: rexstack anatomy BLOCK | dump DIR | render DIR OUT.png [COLSxROWS]")
 }
 
 // render draws the overview of DIR as a pane of COLSxROWS cells would, in a

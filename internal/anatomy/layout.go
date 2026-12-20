@@ -30,6 +30,7 @@ type Band struct {
 // of one unit pass through a stratum on their way down.
 type slot struct {
 	unit  int // the unit, or for a column the unit whose links pass
+	row   int // the row it is in, when its stratum wraps
 	via   bool
 	x, w  float64
 	order float64
@@ -38,6 +39,8 @@ type slot struct {
 // Sizes, in cells.
 const (
 	minBoxW  = 9.0
+	minWrapW = 6.0 // the narrowest a box gets before its stratum wraps
+	rowGap   = 0.8
 	maxBoxW  = 30.0
 	boxH     = 4.6
 	viaW     = 1.2
@@ -121,7 +124,8 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 		return unit * (minBoxW + (maxBoxW-minBoxW)*math.Sqrt(float64(u.Lines))/most)
 	}
 	avail := w - 2*unit*margin
-	for _, layer := range layers {
+	rowsOf := make([]int, ranks) // how many rows each stratum wraps into
+	for li, layer := range layers {
 		total := 0.0
 		for _, s := range layer {
 			if s.via {
@@ -133,8 +137,8 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 		}
 		total += unit * boxGap * float64(len(layer)-1)
 		if total > avail {
-			// Too wide: the boxes shrink, down to a narrow box with a short
-			// name.
+			// Too wide: the boxes shrink, down to a box that still shows a
+			// short name.
 			fixed, flex := 0.0, 0.0
 			for _, s := range layer {
 				if s.via {
@@ -144,21 +148,36 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 				}
 			}
 			fixed += unit * boxGap * float64(len(layer)-1)
-			k := max(0.2, (avail-fixed)/flex)
+			k := max(0.05, (avail-fixed)/flex)
 			for _, s := range layer {
 				if !s.via {
-					s.w = max(unit*4, s.w*k)
+					s.w = max(unit*minWrapW, s.w*k)
 				}
 			}
 		}
+		// Still too wide: the stratum wraps into rows, each centered.
+		var rows [][]*slot
 		x := 0.0
 		for _, s := range layer {
-			s.x = x
+			if len(rows) == 0 || (x+s.w > avail && x > 0) {
+				rows = append(rows, nil)
+				x = 0
+			}
+			s.row = len(rows) - 1
+			rows[s.row] = append(rows[s.row], s)
 			x += s.w + unit*boxGap
 		}
-		shift := unit*margin + max(0, (avail-(x-unit*boxGap))/2)
-		for _, s := range layer {
-			s.x += shift
+		rowsOf[li] = max(1, len(rows))
+		for _, row := range rows {
+			x := 0.0
+			for _, s := range row {
+				s.x = x
+				x += s.w + unit*boxGap
+			}
+			shift := unit*margin + max(0, (avail-(x-unit*boxGap))/2)
+			for _, s := range row {
+				s.x += shift
+			}
 		}
 	}
 	// Each channel needs a track for each unit with a bus in it.
@@ -255,7 +274,7 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	chanY := make([]float64, ranks)
 	for li := range layers {
 		bandY[li] = y
-		y += unit * boxH
+		y += unit * (boxH*float64(rowsOf[li]) + rowGap*float64(rowsOf[li]-1))
 		chanY[li] = y
 		if li < ranks-1 {
 			y += unit * (2*pad + trackGap*float64(max(1, tracks[li])) + 0.6)
@@ -269,12 +288,13 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 		case li == ranks-1:
 			label = "FOUNDATION"
 		}
-		l.Bands = append(l.Bands, Band{Box{0, bandY[li], w, unit * boxH}, label})
+		l.Bands = append(l.Bands, Band{Box{0, bandY[li], w, chanY[li] - bandY[li]}, label})
 		var row []int
 		for _, s := range layer {
 			if !s.via {
-				l.Boxes[s.unit] = Box{s.x, bandY[li], s.w, unit * boxH}
-				l.Trunk[s.unit] = Pt{s.x + s.w/2, bandY[li] + unit*boxH}
+				by := bandY[li] + unit*(boxH+rowGap)*float64(s.row)
+				l.Boxes[s.unit] = Box{s.x, by, s.w, unit * boxH}
+				l.Trunk[s.unit] = Pt{s.x + s.w/2, by + unit*boxH}
 				row = append(row, s.unit)
 			}
 		}
@@ -303,7 +323,7 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 				pts = append(pts, Pt{nx, chanY[a+i+1]})
 			}
 		}
-		pts = append(pts, Pt{x, bandY[b]})
+		pts = append(pts, Pt{x, l.Boxes[lk.To].Y})
 		l.Paths[li] = rounded(pts, unit*0.45)
 	}
 	l.H = y + unit*margin

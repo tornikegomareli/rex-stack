@@ -1,6 +1,7 @@
 package screen
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -125,6 +126,7 @@ func (t *Term) Draw(c *Canvas) {
 				cur = st
 			}
 			b = utf8.AppendRune(b, p.ch)
+			b = append(b, p.mark...)
 			t.prev[i] = c.cells[i]
 			w := 1
 			if runewidth.RuneWidth(p.ch) == 2 && x+1 < c.W {
@@ -200,6 +202,8 @@ func parse(b []byte, emit func(any)) {
 			seq := string(b[:n])
 			if c, ok := mouse(seq); ok {
 				emit(c)
+			} else if p, ok := pixels(seq); ok {
+				emit(p)
 			} else if k, ok := sequences[seq]; ok {
 				emit(k)
 			}
@@ -218,6 +222,18 @@ func parse(b []byte, emit func(any)) {
 		}
 		b = b[n:]
 	}
+}
+
+// Pixels is the size of the terminal's text area in pixels, which it sends
+// when asked with CSI 14 t.
+type Pixels struct{ W, H int }
+
+func pixels(seq string) (Pixels, bool) {
+	var p Pixels
+	if _, err := fmt.Sscanf(seq, "\x1b[4;%d;%dt", &p.H, &p.W); err != nil || p.W <= 0 || p.H <= 0 {
+		return p, false
+	}
+	return p, true
 }
 
 // mouse reads an SGR mouse report: ESC [ < button ; x ; y M for a press.
