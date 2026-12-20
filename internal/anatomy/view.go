@@ -18,12 +18,13 @@ import (
 	"github.com/tornikegomareli/rex-stack/internal/screen"
 )
 
-// imageID is the kitty image the view draws in. Each pane has its own
-// images, so one ID is enough.
-const imageID = 0xA7A
+// imageBase is the first ID of the kitty images the view draws in. Each pane
+// has its own images, so fixed IDs are enough.
+const imageBase = 0x0A7A00
 
-// fps is how often the view draws while something moves.
-const fps = 30
+// fps is how often the view draws while something moves. When nothing
+// does, it draws a few times a second, to keep up with the live view.
+const fps = 24
 
 // view is Anatomy in a pane.
 type view struct {
@@ -59,6 +60,7 @@ type view struct {
 	born      time.Time // when the overview appeared
 	focus     int
 	focusAt   time.Time
+	flowUntil time.Time // when the dots along the focused unit's links stop
 	lit       []float64 // how lit each unit is now, eased toward its target
 	litE      []float64
 	mode      int
@@ -117,7 +119,7 @@ func Show(block string) error {
 	v.root = RepoRoot(dir)
 	v.theme = NewTheme(v.p)
 	v.fonts = NewFonts()
-	v.k = newKitty(imageID)
+	v.k = newKitty(imageBase)
 	v.started = time.Now()
 	go func() {
 		g, err := Analyze(v.root)
@@ -170,6 +172,7 @@ func (v *view) run() error {
 	v.measure()
 	tick := time.NewTicker(time.Second / fps)
 	defer tick.Stop()
+	ticks := 0
 	for {
 		select {
 		case ev, ok := <-events:
@@ -186,9 +189,26 @@ func (v *view) run() error {
 		case g := <-v.watch.results:
 			v.reread(g)
 		case <-tick.C:
+			ticks++
+			if !v.busy() && ticks%8 != 0 {
+				v.poll(time.Now())
+				continue
+			}
 		}
 		v.draw()
 	}
+}
+
+// busy says whether something on screen moves: dots along the links while
+// the pane has the focus, the flow, a transition, the camera, or a message.
+func (v *view) busy() bool {
+	if v.o == nil || v.cw == 0 || v.worldDirty || v.full {
+		return true
+	}
+	now := time.Now()
+	return v.focused.Load() && now.Before(v.flowUntil) || (v.mode == mFlow && v.playing) || now.Sub(v.born) < 3*time.Second ||
+		now.Sub(v.freshAt) < 1500*time.Millisecond || math.Abs(v.camTo-v.camY) > 0.5 ||
+		now.Sub(v.statusAt) < 5*time.Second || v.searching || len(v.changed) > 0 && v.mode == mLive
 }
 
 // measure asks the terminal for its size in pixels; the answer comes back as
@@ -225,6 +245,8 @@ func (v *view) load(g *Graph) {
 	}
 	v.focus = best
 	v.born = time.Now()
+	v.focusAt = v.born
+	v.flowUntil = v.born.Add(9 * time.Second)
 	v.relayout()
 	v.rebase()
 }
@@ -437,6 +459,7 @@ func (v *view) setFocus(u int) {
 	}
 	v.focus = u
 	v.focusAt = time.Now()
+	v.flowUntil = v.focusAt.Add(6 * time.Second)
 	v.follow(false)
 }
 
@@ -580,7 +603,7 @@ func (v *view) draw() {
 	v.compose(&out, now)
 	os.Stdout.Write(out.Bytes())
 	v.drawText(c, now)
-	c.Image(v.area, imageID)
+	v.k.Place(c, v.area)
 	v.term.Draw(c)
 }
 
@@ -776,9 +799,7 @@ func (v *view) compose(out *bytes.Buffer, now time.Time) {
 		v.full = false
 		return
 	}
-	for _, r := range merge(append(prev, v.marks...)) {
-		v.k.Patch(out, v.frame.Img, r)
-	}
+	v.k.Patch(out, v.frame.Img, append(prev, v.marks...))
 }
 
 // flow draws the calls moving along the links: dots that run from a box to
@@ -786,61 +807,42 @@ func (v *view) compose(out *bytes.Buffer, now time.Time) {
 // drew.
 func (v *view) flow(now time.Time, camY float64, h int) []image.Rectangle {
 	var marks []image.Rectangle
-	t := now.Sub(v.born).Seconds()
-	speed := v.unit * 6 // pixels a second
+	// The dots run for a few seconds after the focus moves, then fade, so a
+	// pane left open stays still and costs nothing.
+	left := v.flowUntil.Sub(now).Seconds()
+	if left <= 0 {
+		return nil
+	}
+	fade := math.Min(1, left)
+	t := now.Sub(v.focusAt).Seconds()
+	speed := v.unit * 7 // pixels a second
 	for li, lk := range v.o.Links {
-		path := v.lay.Paths[li]
-		if len(path) < 2 {
+		// Only the focused unit's calls move, one dot on each: a picture
+		// where everything moves says nothing, and each dot costs the
+		// terminal a redraw of the tiles it crosses.
+		if lk.From != v.focus && lk.To != v.focus {
 			continue
 		}
-		lit := v.litE[li]
-		if lit < 0.3 {
+		path := v.lay.Paths[li]
+		if len(path) < 2 || v.litE[li] < 0.3 {
 			continue
 		}
 		total := Length(path)
-		n := 1 + int(math.Log2(float64(lk.Count)+1)/2)
-		col := v.theme.Edge.Mix(v.theme.Fg, 0.6)
-		if lk.From == v.focus || lk.To == v.focus {
-			col = v.theme.Role[Entry]
-		}
-		for i := range n {
-			f := math.Mod(t*speed/total+float64(i)/float64(n)+float64(li)*0.137, 1)
-			p, _ := Along(path, f)
-			p.Y -= camY
-			if p.Y < -20 || p.Y > float64(h)+20 {
-				continue
-			}
-			// Fade in at the start and out at the end of the run.
-			a := math.Min(1, math.Min(f, 1-f)*8) * lit
-			rad := v.unit * 0.5
-			v.frame.Glow(p, rad, col, 0.35*a)
-			v.frame.Dot(p, v.unit*0.11, col.Mix(v.theme.Fg, 0.4), a)
-			marks = append(marks, image.Rect(int(p.X-rad)-1, int(p.Y-rad)-1, int(p.X+rad)+2, int(p.Y+rad)+2))
-		}
-	}
-	return marks
-}
-
-// merge joins rectangles that touch, so fewer pieces are sent.
-func merge(rs []image.Rectangle) []image.Rectangle {
-	var out []image.Rectangle
-	for _, r := range rs {
-		if r.Empty() {
+		f := math.Mod(t*speed/total+float64(li)*0.137, 1)
+		p, _ := Along(path, f)
+		p.Y -= camY
+		if p.Y < -20 || p.Y > float64(h)+20 {
 			continue
 		}
-		joined := false
-		for i, o := range out {
-			if r.Inset(-4).Overlaps(o) {
-				out[i] = o.Union(r)
-				joined = true
-				break
-			}
-		}
-		if !joined {
-			out = append(out, r)
-		}
+		// Fade in at the start and out at the end of the run.
+		a := math.Min(1, math.Min(f, 1-f)*8) * v.litE[li] * fade
+		col := v.theme.Role[Entry]
+		rad := v.unit * 0.42
+		v.frame.Glow(p, rad, col, 0.4*a)
+		v.frame.Dot(p, v.unit*0.12, col.Mix(v.theme.Fg, 0.4), a)
+		marks = append(marks, rectAround(p, rad))
 	}
-	return out
+	return marks
 }
 
 func (v *view) drawLoading(c *screen.Canvas, now time.Time) {
