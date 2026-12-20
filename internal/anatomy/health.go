@@ -56,6 +56,24 @@ func Findings(g *Graph, o *Overview) []Finding {
 			Detail: detail,
 			Units:  units, Links: links, At: at, Weight: 100 + float64(len(units))})
 	}
+	// Links against the strata: a lower module that reaches up into one
+	// that depends on it, outside a known cycle. Only resolved links count.
+	for li, lk := range o.Links {
+		if !lk.Back || lk.Proof != Resolved {
+			continue
+		}
+		a, b := o.Units[lk.From], o.Units[lk.To]
+		if a.Cycle > 0 && a.Cycle == b.Cycle {
+			continue
+		}
+		var at Ref
+		if len(lk.Refs) > 0 {
+			at = lk.Refs[0]
+		}
+		out = append(out, Finding{Kind: "upward", Title: fmt.Sprintf("%s reaches up into %s", a.Name, b.Name),
+			Detail: fmt.Sprintf("%s sits below %s in the layers, yet uses it %d times. Code low in the stack that knows about code above it ties the layers together.", a.Name, b.Name, lk.Count),
+			Units:  []int{lk.From, lk.To}, Links: []int{li}, At: at, Weight: 70 + float64(lk.Count)/10})
+	}
 	// Hubs: a unit most others use.
 	ins := make([]map[int]bool, len(o.Units))
 	outs := make([]map[int]bool, len(o.Units))
