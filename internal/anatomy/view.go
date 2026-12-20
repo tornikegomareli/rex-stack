@@ -282,6 +282,16 @@ func (v *view) load(g *Graph) {
 	v.flowUntil = v.born.Add(9 * time.Second)
 	v.relayout()
 	v.rebase()
+	// A first hint: how the picture reads, and the one key that shows the
+	// program run.
+	layers := 0
+	for _, u := range v.o.Units {
+		layers = max(layers, u.Rank+1)
+	}
+	if v.focus >= 0 && layers > 1 {
+		v.say(fmt.Sprintf("press 3 to follow what %s runs · / finds anything · %d modules in %d layers, the entry on top", v.o.Units[v.focus].Name, len(v.o.Units), layers))
+		v.statusAt = time.Now().Add(5 * time.Second)
+	}
 	// A repository of one module opens inside it, on its files.
 	if len(v.o.Units) == 1 && len(v.o.Units[0].Members) == 1 {
 		if n := g.Nodes[v.o.Units[0].Members[0]]; n != nil && len(n.Children) > 1 {
