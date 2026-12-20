@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -43,6 +44,8 @@ var langs = []*lang{
 		exts:    []string{".swift"},
 		types:   regexp.MustCompile(`^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated)\s+)*(class|struct|enum|protocol|actor|extension)\s+([A-Za-z_]\w*)`),
 		funcs:   regexp.MustCompile(`^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|final|static|class|override|mutating|nonisolated|async)\s+)*func\s+([A-Za-z_]\w*)`),
+		imports: regexp.MustCompile(`^\s*(?:@\w+\s+)*import\s+(?:class\s+|struct\s+|enum\s+|protocol\s+|func\s+|typealias\s+)?([A-Za-z_]\w*)`),
+		resolve: resolveSwift,
 		comment: "//",
 		roles: roles(
 			`^\s*@main\b`, Entry,
@@ -136,17 +139,20 @@ func langOf(path string) *lang {
 	return nil
 }
 
-// skipped is a path the analysis leaves out: dependencies, builds and
-// generated code.
+// skipped is a path the analysis leaves out: dependencies, builds,
+// generated code, documentation and examples.
 func skipped(path string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 		switch part {
-		case "node_modules", "vendor", "Pods", ".build", "DerivedData", "dist", "build", "target", "out", ".next", "__pycache__", ".venv", "venv", "Carthage", "testdata", ".git":
+		case "node_modules", "vendor", "Pods", ".build", "DerivedData", "dist", "build", "target", "out", ".next", "__pycache__", ".venv", "venv", "Carthage", "testdata", ".git",
+			// Documentation, examples and mocks are not the program.
+			"docs", "doc", "examples", "example", "samples", "fixtures", "mocks", "__mocks__":
 			return true
 		}
 	}
 	base := filepath.Base(path)
-	return strings.HasSuffix(base, ".min.js") || strings.HasSuffix(base, ".d.ts") || strings.HasSuffix(base, ".pb.go") || strings.Contains(base, ".generated.")
+	// Package manifests describe the build, and are not code of the program.
+	return base == "Package.swift" || strings.HasSuffix(base, ".min.js") || strings.HasSuffix(base, ".d.ts") || strings.HasSuffix(base, ".pb.go") || strings.Contains(base, ".generated.")
 }
 
 // testFile is a file of tests, which the graph leaves out: tests depend on
@@ -661,6 +667,30 @@ func workspace(root string, files []string, has map[string]bool) map[string]stri
 	out := map[string]string{}
 	name := regexp.MustCompile(`(?m)^\s*name\s*=\s*"([^"]+)"`)
 	jsName := regexp.MustCompile(`"name"\s*:\s*"([^"]+)"`)
+	// Swift modules: the folders that hold Swift files, by their names; a
+	// package's Sources/Name first, as SwiftPM lays targets out.
+	swiftFolders := map[string]string{}
+	sorted := append([]string(nil), files...)
+	sort.Strings(sorted)
+	for _, f := range sorted {
+		if filepath.Ext(f) != ".swift" || testFile(f) {
+			continue
+		}
+		for dir := filepath.Dir(f); dir != "." && dir != "/"; dir = filepath.Dir(dir) {
+			name := filepath.Base(dir)
+			// A module is a package's target, Sources/Name, or a folder at
+			// the top of the repository; a folder deeper down is not one.
+			inSources := filepath.Base(filepath.Dir(dir)) == "Sources"
+			if appleModules[name] || !inSources && filepath.Dir(dir) != "." {
+				continue
+			}
+			key := "swift " + name
+			if old, ok := swiftFolders[key]; !ok || (inSources && filepath.Base(filepath.Dir(old)) != "Sources") {
+				swiftFolders[key] = dir
+				out[key] = f
+			}
+		}
+	}
 	for _, f := range files {
 		dir := filepath.Dir(f)
 		switch filepath.Base(f) {
@@ -705,6 +735,31 @@ func workspace(root string, files []string, has map[string]bool) map[string]stri
 		}
 	}
 	return out
+}
+
+// resolveSwift finds the module an import names: a Swift package's target,
+// or a folder of the repository with its name.
+func resolveSwift(_, spec string, _ func(string) bool, pkgs map[string]string) string {
+	return pkgs["swift "+spec]
+}
+
+// appleModules are modules of the system, which a folder of the same name in
+// the repository is not.
+var appleModules = map[string]bool{}
+
+func init() {
+	for _, m := range strings.Fields(`Foundation SwiftUI UIKit AppKit Combine Observation SwiftData CoreData os Darwin
+		XCTest Testing CoreGraphics QuartzCore AVFoundation AVKit Photos PhotosUI MapKit Metal MetalKit
+		MetalPerformanceShaders simd Accelerate CoreImage CoreML Vision ARKit RealityKit SceneKit SpriteKit
+		GameKit StoreKit WidgetKit ActivityKit AppIntents Network Security CryptoKit OSLog
+		UniformTypeIdentifiers CoreLocation CoreMotion HealthKit UserNotifications WebKit PDFKit Charts
+		TipKit Contacts EventKit CloudKit CoreText ImageIO CoreVideo CoreMedia AudioToolbox Speech
+		NaturalLanguage CoreBluetooth MultipeerConnectivity LocalAuthentication AuthenticationServices
+		BackgroundTasks Dispatch ObjectiveC Synchronization RegexBuilder Cocoa Carbon IOKit
+		ServiceManagement ScreenCaptureKit CoreServices SystemConfiguration QuickLook
+		QuickLookThumbnailing FoundationModels Translation SafariServices MessageUI CoreTransferable`) {
+		appleModules[m] = true
+	}
 }
 
 // resolvePython finds the file an import names, from the importing file's

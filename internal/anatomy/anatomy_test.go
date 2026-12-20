@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -416,5 +417,27 @@ func TestHistoryReplaysModulesAndImports(t *testing.T) {
 	}
 	if !h[1].Links[[2]string{"m:.", "m:store"}] || h[1].Subject != "add the store" {
 		t.Errorf("second: links %v subject %q", h[1].Links, h[1].Subject)
+	}
+}
+
+func TestSwiftImportsResolveToTargets(t *testing.T) {
+	dir := repo(t, map[string]string{
+		"Package.swift":                         "// swift-tools-version: 5.9\n",
+		"Sources/DesignSystem/Button.swift":     "public struct PrimaryButton {}\n",
+		"Sources/DesignSystem/Theme/Tint.swift": "public enum Tint {}\n",
+		"App/Root.swift":                        "import SwiftUI\nimport DesignSystem\n\nstruct Root {}\n",
+	})
+	g, err := Analyze(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := edge(g, "f:App/Root.swift", "f:Sources/DesignSystem/Button.swift", Imports)
+	if e == nil || e.Proof != Resolved {
+		t.Fatalf("import DesignSystem: %+v", e)
+	}
+	for k := range g.Edges {
+		if k.from == "f:App/Root.swift" && strings.Contains(k.to, "SwiftUI") {
+			t.Errorf("a system module resolved: %v", k)
+		}
 	}
 }

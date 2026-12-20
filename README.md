@@ -219,10 +219,10 @@ rexstack anatomy show --mode impact --focus internal/store
 What the analysis knows depends on the language, and each edge records how it is known:
 
 - **Go**: the type checker resolves every call and type use, so calls, data passed between functions (the types of their arguments and results), functions nothing calls, and interfaces with their implementations are exact.
-- **Swift, TypeScript and JavaScript, Python, Rust, Kotlin and Java**: imports are resolved to files, and declarations are read from the syntax. Uses of types and calls of functions are matched by name; a link known only by a name is dashed.
+- **Swift, TypeScript and JavaScript, Python, Rust, Kotlin and Java**: imports are resolved to files: relative imports, other packages of an npm or Cargo workspace, and Swift modules, which are a package's targets or folders at the top of the repository. Declarations are read from the syntax. Uses of types and calls of functions are matched by name; a link known only by a name is dashed.
 - **Roles** come from the libraries code calls: `URLSession`, `fetch` or `net/http` is network; `JSONDecoder` or `encoding/json` is encoding; `FileManager`, `os.WriteFile` or SQL is storage; SwiftUI views or React is interface; `@Observable` or `useState` is state; `exec` or `Process` is processes; `main` or `@main` is the entry.
 
-In the overview, each module keeps only its five strongest links known by name, each with two references or more. Links that close a cycle are drawn as arcs pointing up, and only links the compiler resolved mark a cycle. Flow is a static path: what the source says can happen, in order, not a record of a run. Anatomy has no runtime traces yet. It leaves tests, dependencies, builds and generated code out. Each reading is kept in `~/.local/state/rex-stack/anatomy`, so a repository that did not change opens at once.
+In the overview, each module keeps only its five strongest links known by name, each with two references or more. Links that close a cycle are drawn as arcs pointing up, and only links the compiler resolved mark a cycle. Flow is a static path: what the source says can happen, in order, not a record of a run. Anatomy has no runtime traces yet. It leaves tests, dependencies, builds, generated code, documentation and examples out. Each reading is kept in `~/.local/state/rex-stack/anatomy`, so a repository that did not change opens at once.
 
 ## Review Claude Code's edits
 
