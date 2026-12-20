@@ -3,6 +3,7 @@ package anatomy
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
@@ -12,21 +13,47 @@ import (
 // Analyze reads the repository at root into a graph: every language it has
 // an analyzer for, and its Git history.
 func Analyze(root string) (*Graph, error) {
+	return AnalyzeWith(root, func(string) {})
+}
+
+// AnalyzeWith is Analyze, and tells report what it does as it goes.
+func AnalyzeWith(root string, report func(string)) (*Graph, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
+	report("listing files")
 	files := listFiles(root)
 	key := cacheKey(root, files)
 	if g := loadCache(root, key); g != nil {
 		return g, nil
 	}
 	g := NewGraph(root)
+	if mods := goModules(files); len(mods) > 0 {
+		report(fmt.Sprintf("type checking Go in %d module%s", len(mods), plural(len(mods))))
+	}
 	analyzeGo(g, files)
+	n := 0
+	for _, f := range files {
+		if langOf(f) != nil {
+			n++
+		}
+	}
+	if n > 0 {
+		report(fmt.Sprintf("reading %d source files", n))
+	}
 	analyzeSource(g, files)
+	report("reading a year of Git history")
 	history(g)
 	saveCache(g, key)
 	return g, nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 // RepoRoot is the top of the Git repository that holds dir, or dir when it is

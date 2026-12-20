@@ -68,6 +68,7 @@ type view struct {
 	checkedAt time.Time
 	status    string
 	statusAt  time.Time
+	stage     atomic.Value // what the first reading does now
 
 	// Modes.
 	findings  []Finding
@@ -121,8 +122,9 @@ func Show(block string) error {
 	v.fonts = NewFonts()
 	v.k = newKitty(imageBase)
 	v.started = time.Now()
+	v.stage.Store("")
 	go func() {
-		g, err := Analyze(v.root)
+		g, err := AnalyzeWith(v.root, func(s string) { v.stage.Store(s) })
 		if err != nil {
 			g = NewGraph(v.root)
 			g.Partial = append(g.Partial, err.Error())
@@ -845,14 +847,25 @@ func (v *view) flow(now time.Time, camY float64, h int) []image.Rectangle {
 	return marks
 }
 
+// drawLoading shows the name and what the reading does, over a bar that
+// sweeps while it works.
 func (v *view) drawLoading(c *screen.Canvas, now time.Time) {
-	p := v.p
-	name := filepath.Base(v.root)
-	msg := "Reading " + name
-	dots := strings.Repeat("·", int(now.Sub(v.started).Seconds()*3)%4)
-	y := c.H / 2
-	c.Center(0, y-1, c.W, "ANATOMY", screen.Fg(p.Faint))
-	c.Center(0, y+1, c.W, msg+" "+dots, screen.Fg(p.Dim))
+	p, t := v.p, v.theme
+	y := c.H/2 - 2
+	c.Center(0, y, c.W, "ANATOMY", screen.Fg(t.Role[Entry]).Strong())
+	c.Center(0, y+1, c.W, filepath.Base(v.root), screen.Fg(p.Fg).Strong())
+	w := min(c.W-4, 40)
+	x0 := (c.W - w) / 2
+	sweep := math.Mod(now.Sub(v.started).Seconds()*0.8, 1.4) - 0.2
+	for i := range w {
+		f := float64(i) / float64(w)
+		d := math.Abs(f - sweep)
+		col := p.Line.Mix(t.Role[Entry], math.Max(0, 1-d*6))
+		c.Set(x0+i, y+3, '━', screen.Fg(col))
+	}
+	stage, _ := v.stage.Load().(string)
+	c.Center(0, y+5, c.W, stage, screen.Fg(p.Dim))
+	c.Center(0, y+6, c.W, fmt.Sprintf("%.1fs", now.Sub(v.started).Seconds()), screen.Fg(p.Faint))
 }
 
 // drawText draws the header, the inspector and the keys.
