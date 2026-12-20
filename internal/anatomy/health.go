@@ -184,7 +184,7 @@ func Findings(g *Graph, o *Overview) []Finding {
 			more = fmt.Sprintf(" and %d more", len(list)-4)
 		}
 		out = append(out, Finding{Kind: "unused", Title: fmt.Sprintf("%d functions in %s are never called", len(list), o.Units[u].Name),
-			Detail: "The type checker finds no call or use of " + strings.Join(names, ", ") + more + ".",
+			Detail: "The type checker finds no call or use, outside tests, of " + strings.Join(names, ", ") + more + ".",
 			Units:  []int{u}, At: Ref{list[0].Path, list[0].Line}, Weight: 10 + float64(len(list))})
 	}
 	// Files in two modules that change together, though neither module
