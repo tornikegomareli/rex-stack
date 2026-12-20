@@ -337,7 +337,7 @@ func (v *view) advanceFlow(now time.Time) {
 // packet draws the call the flow is on: a light that travels the link from
 // the calling unit to the called one, or a ring inside a unit for a call
 // that stays there.
-func (v *view) packet(camY float64) []rectT {
+func (v *view) packet(camY float64) []image.Rectangle {
 	if v.mode != mFlow || len(v.steps) == 0 {
 		return nil
 	}
@@ -354,7 +354,7 @@ func (v *view) packet(camY float64) []rectT {
 			}
 		}
 	}
-	var marks []rectT
+	var marks []image.Rectangle
 	if li := v.linkOf(a, b); li >= 0 {
 		path := v.lay.Paths[li]
 		e := screen.EaseOut(f)

@@ -201,16 +201,6 @@ func (n *Node) Role(r Role, at Ref) {
 	}
 }
 
-// ModuleOf is the module that holds the node.
-func (g *Graph) ModuleOf(id string) *Node {
-	for n := g.Nodes[id]; n != nil; n = g.Nodes[n.Parent] {
-		if n.Kind == Module {
-			return n
-		}
-	}
-	return nil
-}
-
 // Ancestor is the node that holds id at depth kind, such as the file of a
 // function. It is id's own node when id is of that kind.
 func (g *Graph) Ancestor(id string, kind Kind) *Node {

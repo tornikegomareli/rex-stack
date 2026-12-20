@@ -1,7 +1,6 @@
 package anatomy
 
 import (
-	"math"
 	"sort"
 	"strings"
 
@@ -15,11 +14,11 @@ type Scene struct {
 	L     *Layout
 	T     Theme
 	F     *Fonts
-	Unit  float64         // the width of a terminal cell in pixels
-	Focus int             // the unit the keys are on, or -1
-	Lit   map[int]float64 // units to light up, and how much
-	LitE  map[int]float64 // links to light up
-	Dim   float64         // how much the units that are not lit step back
+	Unit  float64   // the width of a terminal cell in pixels
+	Focus int       // the unit the keys are on, or -1
+	Lit   []float64 // how lit each unit is, or nil for all
+	LitE  []float64 // how lit each link is
+	Dim   float64   // how much the units that are not lit step back
 	// Appear and Grow are how far each unit and link has come in, while the
 	// overview builds itself; nil when all are in.
 	Appear, Grow []float64
@@ -112,12 +111,6 @@ func (s *Scene) hasLinks(ui int) bool {
 	return false
 }
 
-// weight is how wide a link is drawn, from the number of calls and
-// references across it.
-func weight(count int, unit float64) float64 {
-	return unit * (0.06 + 0.07*math.Log1p(float64(count)))
-}
-
 func (s *Scene) lit(ui int) float64 {
 	if s.Lit == nil {
 		return 1
@@ -149,7 +142,7 @@ func (s *Scene) drawLink(r *Raster, li int) {
 	if c, ok := s.LinkCol[li]; ok {
 		col = c
 	}
-	if s.LitE != nil {
+	if s.LitE != nil && li < len(s.LitE) {
 		v := s.LitE[li]
 		col = col.Mix(t.Bg, s.Dim*(1-v)*0.7).Mix(t.Fg.Mix(col, 0.3), v)
 	}
@@ -345,15 +338,4 @@ func (s *Scene) drawFiles(r *Raster, u *Unit, strip Box, fade float64) {
 		r.Rect(Box{x, strip.Y, w - gap, strip.H}, 1.5, col, fade)
 		x += w
 	}
-}
-
-// Words for a role in a sentence.
-func roleWords(roles map[Role]Ref) string {
-	var out []string
-	for _, r := range roleOrder {
-		if _, ok := roles[r]; ok {
-			out = append(out, r.String())
-		}
-	}
-	return strings.Join(out, ", ")
 }

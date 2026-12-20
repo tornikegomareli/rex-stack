@@ -112,8 +112,6 @@ type view struct {
 	worldAt  time.Time
 }
 
-type rectT = image.Rectangle
-
 func rectAround(p Pt, rad float64) image.Rectangle {
 	return image.Rect(int(p.X-rad)-1, int(p.Y-rad)-1, int(p.X+rad)+2, int(p.Y+rad)+2)
 }
@@ -676,7 +674,7 @@ func (v *view) draw() {
 		}
 		v.scene.Ghosts = v.ghostPaths(now)
 		v.dress()
-		v.scene.Lit, v.scene.LitE, v.scene.Dim = v.litMap(), v.litEMap(), 0.62
+		v.scene.Lit, v.scene.LitE, v.scene.Dim = v.lit, v.litE, 0.62
 		v.scene.DrawBase(v.world)
 		v.full = true
 	}
@@ -823,22 +821,6 @@ func (v *view) ghostPaths(now time.Time) [][]Pt {
 	}
 	v.ghosts = keep
 	return out
-}
-
-func (v *view) litMap() map[int]float64 {
-	m := make(map[int]float64, len(v.lit))
-	for i, x := range v.lit {
-		m[i] = x
-	}
-	return m
-}
-
-func (v *view) litEMap() map[int]float64 {
-	m := make(map[int]float64, len(v.litE))
-	for i, x := range v.litE {
-		m[i] = x
-	}
-	return m
 }
 
 // compose puts the part of the overview the camera sees into the frame,
