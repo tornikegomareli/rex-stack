@@ -216,3 +216,110 @@ func keys(g *Graph) []string {
 	}
 	return out
 }
+
+func TestTraceFollowsSourceOrder(t *testing.T) {
+	g := NewGraph("/x")
+	g.Add(&Node{ID: "m:a", Kind: Module, Name: "a", Path: "a"})
+	g.Add(&Node{ID: "f:a", Kind: File, Name: "a.go", Parent: "m:a", Path: "a/a.go"})
+	for _, f := range []string{"main", "load", "parse", "save"} {
+		g.Add(&Node{ID: "fn:" + f, Kind: Func, Name: f, Parent: "f:a", Path: "a/a.go"})
+	}
+	g.Link("fn:main", "fn:save", Calls, Resolved, Ref{"a/a.go", 20})
+	g.Link("fn:main", "fn:load", Calls, Resolved, Ref{"a/a.go", 10})
+	g.Link("fn:load", "fn:parse", Calls, Resolved, Ref{"a/a.go", 30})
+	g.Link("fn:parse", "fn:main", Calls, Resolved, Ref{"a/a.go", 40}) // back to the start: not followed
+	steps := Trace(g, "fn:main", 5, 10)
+	var got []string
+	for _, s := range steps {
+		got = append(got, s.To)
+	}
+	want := []string{"fn:load", "fn:parse", "fn:save"}
+	if len(got) != len(want) {
+		t.Fatalf("steps %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("steps %v, want %v", got, want)
+		}
+	}
+	if steps[1].Depth != 1 || steps[2].Depth != 0 {
+		t.Errorf("depths %d %d", steps[1].Depth, steps[2].Depth)
+	}
+}
+
+func TestFindingsShowACycleWithEvidence(t *testing.T) {
+	g := NewGraph("/x")
+	for _, m := range []string{"a", "b"} {
+		g.Add(&Node{ID: "m:" + m, Kind: Module, Name: m, Path: m})
+		g.Add(&Node{ID: "f:" + m, Kind: File, Name: m, Parent: "m:" + m, Path: m + "/x.go", Lines: 10})
+	}
+	g.Link("f:a", "f:b", Calls, Resolved, Ref{"a/x.go", 3})
+	g.Link("f:b", "f:a", Calls, Resolved, Ref{"b/x.go", 4})
+	fs := Findings(g, NewOverview(g))
+	if len(fs) == 0 || fs[0].Kind != "cycle" || len(fs[0].Units) != 2 || fs[0].At.Path == "" {
+		t.Fatalf("findings %+v", fs)
+	}
+}
+
+func TestInsideAFile(t *testing.T) {
+	g := NewGraph("/x")
+	g.Add(&Node{ID: "m:a", Kind: Module, Name: "a", Path: "a"})
+	g.Add(&Node{ID: "f:a", Kind: File, Name: "a.go", Parent: "m:a", Path: "a/a.go", Lines: 50})
+	g.Add(&Node{ID: "t:T", Kind: Type, Name: "T", Parent: "f:a", Path: "a/a.go", Line: 3, Lines: 4})
+	g.Add(&Node{ID: "fn:T.run", Kind: Func, Name: "T.run", Parent: "t:T", Path: "a/a.go", Line: 9, Lines: 10})
+	g.Add(&Node{ID: "fn:main", Kind: Func, Name: "main", Parent: "f:a", Path: "a/a.go", Line: 20, Lines: 5})
+	g.Link("fn:main", "fn:T.run", Calls, Resolved, Ref{"a/a.go", 21})
+	o := Inside(g, "f:a")
+	if len(o.Units) != 2 || len(o.Links) != 1 {
+		t.Fatalf("units %d links %d", len(o.Units), len(o.Links))
+	}
+	lk := o.Links[0]
+	if o.Units[lk.From].ID != "fn:main" || o.Units[lk.To].ID != "t:T" {
+		t.Errorf("link %s -> %s", o.Units[lk.From].ID, o.Units[lk.To].ID)
+	}
+	if o.Units[o.index["t:T"]].Lines != 14 {
+		t.Errorf("type lines %d, want its own and its method's", o.Units[o.index["t:T"]].Lines)
+	}
+}
+
+func TestSearchRanksPrefixFirst(t *testing.T) {
+	g := NewGraph("/x")
+	g.Add(&Node{ID: "fn:load", Kind: Func, Name: "load"})
+	g.Add(&Node{ID: "fn:reload", Kind: Func, Name: "reload"})
+	g.Add(&Node{ID: "fn:lsod", Kind: Func, Name: "list_of_docs"})
+	hits := search(g, "lo")
+	if len(hits) != 3 || hits[0].n.ID != "fn:load" || hits[1].n.ID != "fn:reload" {
+		var ids []string
+		for _, h := range hits {
+			ids = append(ids, h.n.ID)
+		}
+		t.Fatalf("hits %v", ids)
+	}
+}
+
+func TestNarrowStrataWrap(t *testing.T) {
+	g := NewGraph("/x")
+	g.Add(&Node{ID: "m:top", Kind: Module, Name: "top", Path: "top"})
+	g.Add(&Node{ID: "f:top", Kind: File, Name: "top", Parent: "m:top", Path: "top/x.go", Lines: 10})
+	for i := range 8 {
+		m := string(rune('a' + i))
+		g.Add(&Node{ID: "m:" + m, Kind: Module, Name: m, Path: m})
+		g.Add(&Node{ID: "f:" + m, Kind: File, Name: m, Parent: "m:" + m, Path: m + "/x.go", Lines: 100})
+		g.Link("f:top", "f:"+m, Calls, Resolved, Ref{"top/x.go", i + 1})
+	}
+	o := NewOverview(g)
+	l := NewLayout(o, 600, 2000, 20) // room for about four boxes a row
+	rows := map[float64]bool{}
+	for i, u := range o.Units {
+		if u.Name != "top" {
+			rows[l.Boxes[i].Y] = true
+		}
+		b := l.Boxes[i]
+		if b.X < 0 || b.X+b.W > 600 {
+			t.Errorf("%s is outside the width: %+v", u.Name, b)
+		}
+	}
+	if len(rows) < 2 {
+		t.Errorf("the stratum did not wrap: rows %v", rows)
+	}
+}
