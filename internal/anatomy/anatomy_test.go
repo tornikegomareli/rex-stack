@@ -195,8 +195,23 @@ func TestOverviewCycleAndRanks(t *testing.T) {
 	if byName["b"].Cycle == 0 || byName["b"].Cycle != byName["c"].Cycle || byName["a"].Cycle != 0 {
 		t.Errorf("cycles: a %d b %d c %d", byName["a"].Cycle, byName["b"].Cycle, byName["c"].Cycle)
 	}
-	if !(byName["a"].Rank > byName["b"].Rank && byName["b"].Rank == byName["c"].Rank && byName["b"].Rank > byName["d"].Rank) {
+	// The cycle becomes a chain with one link pointing back up.
+	if !(byName["a"].Rank > byName["b"].Rank && byName["b"].Rank > byName["d"].Rank) {
 		t.Errorf("ranks a %d b %d c %d d %d", byName["a"].Rank, byName["b"].Rank, byName["c"].Rank, byName["d"].Rank)
+	}
+	back := 0
+	for _, lk := range o.Links {
+		if lk.Back {
+			back++
+			if o.Units[lk.From].Rank >= o.Units[lk.To].Rank {
+				t.Errorf("a back link %s -> %s does not point up", o.Units[lk.From].Name, o.Units[lk.To].Name)
+			}
+		} else if o.Units[lk.From].Rank <= o.Units[lk.To].Rank {
+			t.Errorf("link %s -> %s does not point down", o.Units[lk.From].Name, o.Units[lk.To].Name)
+		}
+	}
+	if back != 1 {
+		t.Errorf("%d back links, want 1", back)
 	}
 	l := NewLayout(o, 2000, 1000, 20)
 	for i := range o.Units {

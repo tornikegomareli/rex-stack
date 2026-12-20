@@ -18,7 +18,7 @@ type lang struct {
 	// imports finds a file the source names; resolve turns it into a file of
 	// the repository.
 	imports *regexp.Regexp
-	resolve func(from, spec string, has func(string) bool) string
+	resolve func(from, spec string, has func(string) bool, pkgs map[string]string) string
 	roles   []rolePattern
 	indent  bool // blocks are indented, as in Python, rather than braced
 	comment string
@@ -59,7 +59,7 @@ var langs = []*lang{
 		exts:    []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts"},
 		types:   regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(class|interface|enum|type)\s+([A-Za-z_$][\w$]*)`),
 		funcs:   regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>|^\s+(?:public\s+|private\s+|protected\s+|static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{]+)?\{\s*$`),
-		imports: regexp.MustCompile(`(?:from\s+|import\s*\(\s*|require\s*\(\s*|^\s*import\s+)['"](\.{1,2}/[^'"]+)['"]`),
+		imports: regexp.MustCompile(`(?:from\s+|import\s*\(\s*|require\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]`),
 		resolve: resolveScript,
 		comment: "//",
 		roles: roles(
@@ -94,7 +94,7 @@ var langs = []*lang{
 		exts:    []string{".rs"},
 		types:   regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|trait|union|type)\s+([A-Za-z_]\w*)`),
 		funcs:   regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z_]\w*)`),
-		imports: regexp.MustCompile(`^\s*(?:pub\s+)?(?:mod\s+([a-z_]\w*)\s*;|use\s+crate::([\w:]+))`),
+		imports: regexp.MustCompile(`^\s*(?:pub\s+)?(?:mod\s+([a-z_]\w*)\s*;|use\s+((?:crate|[a-z_]\w*)::[\w:]*))`),
 		resolve: resolveRust,
 		comment: "//",
 		roles: roles(
@@ -186,6 +186,7 @@ func analyzeSource(g *Graph, files []string) {
 	for _, f := range files {
 		has[f] = true
 	}
+	pkgs := workspace(g.Root, files, has)
 	for _, f := range files {
 		l := langOf(f)
 		if l == nil || testFile(f) {
@@ -263,7 +264,7 @@ func analyzeSource(g *Graph, files []string) {
 			if p.lang.imports != nil && p.lang.resolve != nil {
 				for _, m := range p.lang.imports.FindAllStringSubmatch(p.raw[i], -1) {
 					spec := firstGroup(m)
-					if target := p.lang.resolve(p.file.Path, spec, func(f string) bool { return has[f] }); target != "" && target != p.file.Path {
+					if target := p.lang.resolve(p.file.Path, spec, func(f string) bool { return has[f] }, pkgs); target != "" && target != p.file.Path {
 						g.Link(p.file.ID, "f:"+target, Imports, Resolved, at)
 					}
 				}
@@ -595,7 +596,25 @@ func headerDoc(raw []string, l *lang) string {
 
 // resolveScript finds the file a relative JavaScript or TypeScript import
 // names.
-func resolveScript(from, spec string, has func(string) bool) string {
+func resolveScript(from, spec string, has func(string) bool, pkgs map[string]string) string {
+	if !strings.HasPrefix(spec, ".") {
+		// A package of the workspace, by its name or a path inside it.
+		best := ""
+		for name := range pkgs {
+			if (spec == name || strings.HasPrefix(spec, name+"/")) && len(name) > len(best) {
+				best = name
+			}
+		}
+		if best == "" {
+			return ""
+		}
+		if rest := strings.TrimPrefix(spec, best+"/"); rest != spec {
+			if f := resolveScript(filepath.Join(filepath.Dir(pkgs[best]), "x"), "./"+rest, has, nil); f != "" {
+				return f
+			}
+		}
+		return pkgs[best]
+	}
 	base := filepath.Clean(filepath.Join(filepath.Dir(from), spec))
 	if has(base) {
 		return base
@@ -611,9 +630,62 @@ func resolveScript(from, spec string, has func(string) bool) string {
 	return ""
 }
 
+// workspace finds the packages of a workspace: Cargo crates by the name code
+// uses for them, and npm packages by theirs, each with the file that
+// begins it.
+func workspace(root string, files []string, has map[string]bool) map[string]string {
+	out := map[string]string{}
+	name := regexp.MustCompile(`(?m)^\s*name\s*=\s*"([^"]+)"`)
+	jsName := regexp.MustCompile(`"name"\s*:\s*"([^"]+)"`)
+	for _, f := range files {
+		dir := filepath.Dir(f)
+		switch filepath.Base(f) {
+		case "Cargo.toml":
+			data, err := os.ReadFile(filepath.Join(root, f))
+			if err != nil {
+				continue
+			}
+			text := string(data)
+			i := strings.Index(text, "[package]")
+			if i < 0 {
+				continue
+			}
+			m := name.FindStringSubmatch(text[i:])
+			if m == nil {
+				continue
+			}
+			for _, entry := range []string{"src/lib.rs", "src/main.rs"} {
+				if p := filepath.Join(dir, entry); has[p] {
+					out["rust "+strings.ReplaceAll(m[1], "-", "_")] = p
+					break
+				}
+			}
+		case "package.json":
+			if skipped(f) {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(root, f))
+			if err != nil {
+				continue
+			}
+			m := jsName.FindStringSubmatch(string(data))
+			if m == nil {
+				continue
+			}
+			for _, entry := range []string{"src/index.ts", "src/index.tsx", "index.ts", "src/index.js", "index.js", "src/main.ts", "lib/index.js"} {
+				if p := filepath.Join(dir, entry); has[p] {
+					out[m[1]] = p
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
 // resolvePython finds the file an import names, from the importing file's
 // folder for a relative import, or else from any folder above it.
-func resolvePython(from, spec string, has func(string) bool) string {
+func resolvePython(from, spec string, has func(string) bool, _ map[string]string) string {
 	dots := len(spec) - len(strings.TrimLeft(spec, "."))
 	path := strings.ReplaceAll(strings.TrimLeft(spec, "."), ".", "/")
 	try := func(dir string) string {
@@ -644,7 +716,12 @@ func resolvePython(from, spec string, has func(string) bool) string {
 }
 
 // resolveRust finds the file of a module that a mod or a use crate:: names.
-func resolveRust(from, spec string, has func(string) bool) string {
+func resolveRust(from, spec string, has func(string) bool, pkgs map[string]string) string {
+	if first, _, ok := strings.Cut(spec, "::"); ok && first != "crate" {
+		// Another crate of the workspace.
+		return pkgs["rust "+first]
+	}
+	spec = strings.TrimPrefix(spec, "crate::")
 	if !strings.Contains(spec, "::") && !strings.Contains(from, "::") {
 		// mod name; beside the file, or in the file's own folder.
 		dir := filepath.Dir(from)

@@ -46,8 +46,14 @@ func Findings(g *Graph, o *Overview) []Finding {
 				}
 			}
 		}
+		detail := "These modules depend on each other, so none of them can change, build or be tested alone."
+		for _, u := range units {
+			if len(o.Units[u].Members) > 1 {
+				detail = "Modules in these folders depend on modules in the others, both ways, so the folders cannot be understood or moved apart."
+			}
+		}
 		out = append(out, Finding{Kind: "cycle", Title: "Cycle: " + strings.Join(names, " ⇄ "),
-			Detail: "These modules depend on each other, so none of them can change, build or be tested alone.",
+			Detail: detail,
 			Units:  units, Links: links, At: at, Weight: 100 + float64(len(units))})
 	}
 	// Hubs: a unit most others use.

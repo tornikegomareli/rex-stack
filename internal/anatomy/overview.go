@@ -32,6 +32,9 @@ type Link struct {
 	Proof    Proof
 	Refs     []Ref
 	Kinds    map[EdgeKind]int
+	// Back is a link that closes a cycle: it points up, against the order
+	// of the strata, and is drawn as an arc.
+	Back bool
 }
 
 // Overview is the graph at the level of modules, grouped so a screen can show
@@ -41,6 +44,9 @@ type Overview struct {
 	Links []*Link
 	index map[string]int // module ID to unit
 }
+
+// maxMatched is how many links known only by names a unit keeps.
+const maxMatched = 5
 
 // maxUnits is how many boxes the overview shows before it groups modules by
 // folder.
@@ -237,11 +243,27 @@ func (o *Overview) linkUnits(g *Graph) {
 			}
 		}
 	}
+	// Links known only by names are many and some are wrong: the overview
+	// keeps a unit's strongest few, with at least two references each.
+	matched := map[int][]*Link{}
 	for _, l := range links {
 		if l.Count == 0 {
 			l.Count = 1 // an import with no call or type seen across it
 		}
+		if l.Proof == Matched {
+			matched[l.From] = append(matched[l.From], l)
+			continue
+		}
 		o.Links = append(o.Links, l)
+	}
+	for _, list := range matched {
+		sort.Slice(list, func(i, j int) bool { return list[i].Count > list[j].Count })
+		for i, l := range list {
+			if i >= maxMatched || l.Count < 2 {
+				break
+			}
+			o.Links = append(o.Links, l)
+		}
 	}
 	sort.Slice(o.Links, func(i, j int) bool {
 		if o.Links[i].From != o.Links[j].From {
@@ -262,15 +284,127 @@ func walk(g *Graph, id string, fn func(*Node)) {
 	}
 }
 
-// rank finds the dependency cycles, and puts each unit in a stratum above
-// everything it depends on. The units of a cycle share a stratum.
+// rank puts each unit in a stratum above everything it depends on. Links
+// that close a cycle are set aside first: of each cycle, the links with the
+// fewest uses, found by the greedy order of Eades, Lin and Smyth. A unit is
+// marked as in a cycle only when links the compiler resolved make the cycle;
+// references matched by name can be wrong, and code in one Swift module
+// refers back and forth freely.
 func (o *Overview) rank() {
 	n := len(o.Units)
+	for v, c := range components(n, o.Links, func(l *Link) bool { return l.Proof == Resolved }) {
+		o.Units[v].Cycle = c
+	}
+	pos := greedyOrder(n, o.Links)
 	out := make([][]int, n)
 	for _, l := range o.Links {
-		out[l.From] = append(out[l.From], l.To)
+		l.Back = pos[l.From] > pos[l.To]
+		if !l.Back {
+			out[l.From] = append(out[l.From], l.To)
+		}
 	}
-	// Tarjan's strongly connected components.
+	// Longest path to a unit that depends on nothing, in reverse order.
+	order := make([]int, n)
+	for v, p := range pos {
+		order[p] = v
+	}
+	for i := n - 1; i >= 0; i-- {
+		v := order[i]
+		r := 0
+		for _, w := range out[v] {
+			r = max(r, o.Units[w].Rank+1)
+		}
+		o.Units[v].Rank = r
+	}
+}
+
+// greedyOrder orders units so that few links, and those with the fewest
+// uses, point backward: units that only depend come first, units only
+// depended on last, and of the rest the one whose links out outweigh its
+// links in. It returns each unit's place.
+func greedyOrder(n int, links []*Link) []int {
+	in, out := make([]map[int]int, n), make([]map[int]int, n)
+	for i := range n {
+		in[i], out[i] = map[int]int{}, map[int]int{}
+	}
+	for _, l := range links {
+		out[l.From][l.To] += l.Count
+		in[l.To][l.From] += l.Count
+	}
+	left := map[int]bool{}
+	for i := range n {
+		left[i] = true
+	}
+	var head, tail []int
+	remove := func(v int) {
+		delete(left, v)
+		for w := range out[v] {
+			delete(in[w], v)
+		}
+		for w := range in[v] {
+			delete(out[w], v)
+		}
+	}
+	sorted := func() []int {
+		var vs []int
+		for v := range left {
+			vs = append(vs, v)
+		}
+		sort.Ints(vs)
+		return vs
+	}
+	for len(left) > 0 {
+		moved := true
+		for moved {
+			moved = false
+			for _, v := range sorted() {
+				if len(out[v]) == 0 {
+					tail = append([]int{v}, tail...)
+					remove(v)
+					moved = true
+				} else if len(in[v]) == 0 {
+					head = append(head, v)
+					remove(v)
+					moved = true
+				}
+			}
+		}
+		if len(left) == 0 {
+			break
+		}
+		best, bd := -1, 0
+		for _, v := range sorted() {
+			d := 0
+			for _, c := range out[v] {
+				d += c
+			}
+			for _, c := range in[v] {
+				d -= c
+			}
+			if best < 0 || d > bd {
+				best, bd = v, d
+			}
+		}
+		head = append(head, best)
+		remove(best)
+	}
+	pos := make([]int, n)
+	for i, v := range append(head, tail...) {
+		pos[v] = i
+	}
+	return pos
+}
+
+// components numbers the strongly connected groups of more than one unit,
+// using the links keep accepts, from 1; units in no group get 0.
+func components(n int, links []*Link, keep func(*Link) bool) []int {
+	out := make([][]int, n)
+	for _, l := range links {
+		if keep(l) {
+			out[l.From] = append(out[l.From], l.To)
+		}
+	}
+	// Tarjan's algorithm.
 	index, low, comp := make([]int, n), make([]int, n), make([]int, n)
 	for i := range index {
 		index[i], comp[i] = -1, -1
@@ -314,33 +448,15 @@ func (o *Overview) rank() {
 	for _, c := range comp {
 		size[c]++
 	}
-	cycle := 0
-	cycleOf := map[int]int{}
+	number := map[int]int{}
+	result := make([]int, n)
 	for v, c := range comp {
 		if size[c] > 1 {
-			if _, ok := cycleOf[c]; !ok {
-				cycle++
-				cycleOf[c] = cycle
+			if _, ok := number[c]; !ok {
+				number[c] = len(number) + 1
 			}
-			o.Units[v].Cycle = cycleOf[c]
+			result[v] = number[c]
 		}
 	}
-	// Tarjan numbers components in reverse order of their dependencies, so
-	// a component's dependencies come first.
-	rank := make([]int, comps)
-	for c := range comps {
-		for v := range n {
-			if comp[v] != c {
-				continue
-			}
-			for _, w := range out[v] {
-				if comp[w] != c {
-					rank[c] = max(rank[c], rank[comp[w]]+1)
-				}
-			}
-		}
-	}
-	for v := range n {
-		o.Units[v].Rank = rank[comp[v]]
-	}
+	return result
 }

@@ -91,6 +91,9 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	}
 	for _, lk := range o.Links {
 		a, b := at(o.Units[lk.From].Rank), at(o.Units[lk.To].Rank)
+		if lk.Back {
+			continue
+		}
 		for layer := a + 1; layer < b; layer++ {
 			colOf(lk.From, layer)
 		}
@@ -103,7 +106,7 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	}
 	for _, lk := range o.Links {
 		a, b := at(o.Units[lk.From].Rank), at(o.Units[lk.To].Rank)
-		if a == b {
+		if a >= b || lk.Back {
 			continue
 		}
 		prev := slots[lk.From]
@@ -203,7 +206,7 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	ports := map[[2]int]float64{} // into unit, from unit
 	ins := map[int][]int{}
 	for _, lk := range o.Links {
-		if at(o.Units[lk.From].Rank) != at(o.Units[lk.To].Rank) {
+		if at(o.Units[lk.From].Rank) < at(o.Units[lk.To].Rank) && !lk.Back {
 			ins[lk.To] = append(ins[lk.To], lk.From)
 		}
 	}
@@ -232,7 +235,7 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	}
 	for _, lk := range o.Links {
 		a, b := at(o.Units[lk.From].Rank), at(o.Units[lk.To].Rank)
-		if a == b {
+		if a >= b || lk.Back {
 			continue
 		}
 		xs := stops(lk)
@@ -303,12 +306,20 @@ func NewLayout(o *Overview, w, _ float64, unit float64) *Layout {
 	trackY := func(ch, t int) float64 { return chanY[ch] + unit*(pad+0.3) + unit*trackGap*float64(t) }
 	for li, lk := range o.Links {
 		a, b := at(o.Units[lk.From].Rank), at(o.Units[lk.To].Rank)
-		if a == b {
-			// A link inside a cycle: an arc over the stratum.
-			p, q := l.Boxes[lk.From], l.Boxes[lk.To]
+		p, q := l.Boxes[lk.From], l.Boxes[lk.To]
+		switch {
+		case a == b:
+			// A link within a stratum: an arc over it.
 			s, e := Pt{p.Center().X + unit*0.6, p.Y}, Pt{q.Center().X - unit*0.6, q.Y}
 			lift := unit * 1.4
 			l.Paths[li] = Bezier(s, Pt{s.X, s.Y - lift}, Pt{e.X, e.Y - lift}, e)
+			continue
+		case a > b || lk.Back:
+			// A link that closes a cycle points up: a curve from the top of
+			// its box to the bottom of the box it depends on.
+			s, e := Pt{p.Center().X + unit*0.8, p.Y}, Pt{q.Center().X + unit*0.8, q.Y + q.H}
+			d := (s.Y - e.Y) * 0.5
+			l.Paths[li] = Bezier(s, Pt{s.X, s.Y - d}, Pt{e.X, e.Y + d}, e)
 			continue
 		}
 		xs := stops(lk)

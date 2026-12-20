@@ -105,7 +105,7 @@ func (s *Scene) drawLabels(r *Raster) {
 
 func (s *Scene) hasLinks(ui int) bool {
 	for _, lk := range s.O.Links {
-		if lk.From == ui && s.O.Units[lk.To].Rank != s.O.Units[ui].Rank {
+		if lk.From == ui && !lk.Back && s.O.Units[lk.To].Rank != s.O.Units[ui].Rank {
 			return true
 		}
 	}
@@ -157,7 +157,14 @@ func (s *Scene) drawLink(r *Raster, li int) {
 	if lw, ok := s.LinkW[li]; ok {
 		w = max(1.5, s.px(lw))
 	}
-	if lk.Proof == Matched {
+	if lk.Back {
+		// A link against the strata steps back, unless it makes a cycle.
+		w = max(1.2, w*0.7)
+		if s.O.Units[lk.From].Cycle == 0 || s.O.Units[lk.From].Cycle != s.O.Units[lk.To].Cycle {
+			col = col.Mix(t.Bg, 0.45)
+		}
+	}
+	if lk.Proof == Matched || lk.Back {
 		// A link known by name only is dashed.
 		total := Length(path)
 		dash := s.px(0.45)
