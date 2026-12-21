@@ -103,8 +103,10 @@ func (t *Term) Draw(c *Canvas) {
 				continue
 			}
 			// The right half of a wide rune, or a Cell where one was: write
-			// from the Cell before it.
-			if x > 0 && (c.cells[i].ch == 0 || t.prev[i].ch == 0) {
+			// from the Cell before it, unless that Cell was just written.
+			// Otherwise narrow text over a wide rune steps back to the same
+			// Cell forever.
+			if x > 0 && (c.cells[i].ch == 0 || t.prev[i].ch == 0) && (cx != x || cy != y) {
 				x--
 				i--
 			}
